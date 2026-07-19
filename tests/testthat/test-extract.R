@@ -2,22 +2,38 @@
 # counts, NA propagation, root-dot placement (PRD s7.2, s7.3, s11.1).
 
 ps_extract_cols <- c(
-  "input", "host", "subdomain", "domain", "suffix", "registrable_domain"
+  "input",
+  "host",
+  "subdomain",
+  "domain",
+  "suffix",
+  "registrable_domain"
 )
 ps_rule_cols <- c(
-  "input", "host_ascii", "rule", "kind", "rule_section", "public_suffix_ascii"
+  "input",
+  "host_ascii",
+  "rule",
+  "kind",
+  "rule_section",
+  "public_suffix_ascii"
 )
 
 test_that("suffix_extract has the exact column schema, order, and types", {
   out <- suffix_extract("www.example.co.uk")
   expect_s3_class(out, "data.frame")
-  expect_identical(names(out), ps_extract_cols)
+  expect_named(out, ps_extract_cols)
   expect_true(all(vapply(out, is.character, logical(1))))
   expect_identical(nrow(out), 1L)
   expect_identical(
     unlist(out[1, ], use.names = FALSE),
-    c("www.example.co.uk", "www.example.co.uk", "www", "example",
-      "co.uk", "example.co.uk")
+    c(
+      "www.example.co.uk",
+      "www.example.co.uk",
+      "www",
+      "example",
+      "co.uk",
+      "example.co.uk"
+    )
   )
 })
 
@@ -41,6 +57,38 @@ test_that("suffix_extract unicode output decodes A-labels (IDN path)", {
   expect_identical(out$domain, "bücher")
   expect_identical(out$registrable_domain, "bücher.com")
   expect_identical(out$suffix, "com")
+})
+
+test_that("suffix_extract unicode dedup matches per-host single calls", {
+  # Repeated hosts and hosts sharing A-labels must decode identically whether
+  # pooled in one batch or extracted one at a time (dedup correctness).
+  hosts <- c(
+    "www.xn--bcher-kva.com",
+    "shop.xn--bcher-kva.com",
+    "www.xn--bcher-kva.com",
+    "xn--bcher-kva.com",
+    "a..b",
+    NA,
+    "co.uk"
+  )
+  batch <- suffix_extract(hosts, output = "unicode")
+  singles <- lapply(hosts, suffix_extract, output = "unicode")
+  for (col in ps_extract_cols) {
+    expect_identical(
+      batch[[col]],
+      vapply(singles, \(s) s[[col]], character(1)),
+      info = col
+    )
+  }
+  # Explicit NA-in -> NA-out and ""-in -> ""-out coverage on the pooled path.
+  expect_identical(batch$host[6], NA_character_) # NA input stays NA
+  expect_identical(batch$subdomain[4], "") # empty subdomain stays "" not NA
+  expect_identical(batch$subdomain[7], NA_character_) # public suffix: NA
+  expect_identical(batch$domain[1], "bücher")
+  expect_identical(
+    batch$subdomain[1:3],
+    c("www", "shop", "www") # empty-subdomain guard unaffected by pooling
+  )
 })
 
 test_that("suffix_extract NAs derived columns when host is a public suffix", {
@@ -80,7 +128,7 @@ test_that("suffix_extract keeps the root dot on host/suffix/registrable", {
 test_that("suffix_extract zero-length is a zero-row typed frame", {
   out <- suffix_extract(character(0))
   expect_identical(nrow(out), 0L)
-  expect_identical(names(out), ps_extract_cols)
+  expect_named(out, ps_extract_cols)
   expect_true(all(vapply(out, is.character, logical(1))))
 })
 
@@ -97,12 +145,18 @@ test_that("suffix_extract does not turn input names into row names", {
 
 test_that("public_suffix_rule has the exact column schema, order, and types", {
   out <- public_suffix_rule("www.example.co.uk")
-  expect_identical(names(out), ps_rule_cols)
+  expect_named(out, ps_rule_cols)
   expect_true(all(vapply(out, is.character, logical(1))))
   expect_identical(
     unlist(out[1, ], use.names = FALSE),
-    c("www.example.co.uk", "www.example.co.uk", "co.uk", "normal",
-      "icann", "co.uk")
+    c(
+      "www.example.co.uk",
+      "www.example.co.uk",
+      "co.uk",
+      "normal",
+      "icann",
+      "co.uk"
+    )
   )
 })
 
@@ -110,7 +164,8 @@ test_that("public_suffix_rule reports each rule kind with its markers", {
   out <- public_suffix_rule(c("x.ck", "www.ck", "a.b.kobe.jp", "madeuptld"))
   expect_identical(out$rule, c("*.ck", "!www.ck", "*.kobe.jp", "*"))
   expect_identical(
-    out$kind, c("wildcard", "exception", "wildcard", "default")
+    out$kind,
+    c("wildcard", "exception", "wildcard", "default")
   )
   expect_identical(out$rule_section, c("icann", "icann", "icann", NA))
   # Exception strips its leftmost label for the suffix but keeps '!' in rule.
@@ -128,7 +183,7 @@ test_that("public_suffix_rule keeps host_ascii but NAs rule for unresolved", {
 test_that("public_suffix_rule zero-length and all-invalid row counts", {
   z <- public_suffix_rule(character(0))
   expect_identical(nrow(z), 0L)
-  expect_identical(names(z), ps_rule_cols)
+  expect_named(z, ps_rule_cols)
   inv <- public_suffix_rule(c("a..b", "[::1]"))
   expect_identical(nrow(inv), 2L)
   expect_true(all(is.na(inv$rule)))

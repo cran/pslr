@@ -56,9 +56,22 @@ public_suffix_rule(c("www.ck", "a.b.kobe.jp", "example.madeuptld"))
 # psl_use("path", path = "my_list.dat") # a custom file
 
 ## -----------------------------------------------------------------------------
+engine <- psl_engine("bundled")
+public_suffix("example.co.uk", engine = engine)
+suffix_extract("www.example.co.uk", engine = engine)
+
+## ----eval = FALSE-------------------------------------------------------------
+# # In the target process, rebuild from a recorded snapshot file:
+# engine <- psl_engine("path", path = "my_list.dat")
+
+## -----------------------------------------------------------------------------
 psl_version()
 
 ## -----------------------------------------------------------------------------
 nrow(psl_rules("icann"))
 head(psl_rules("private"), 3)
+
+## -----------------------------------------------------------------------------
+psl_outdated() # older than the 180-day default?
+attr(psl_outdated(), "age_days") # active snapshot age, in days
 

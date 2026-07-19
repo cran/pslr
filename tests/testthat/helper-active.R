@@ -23,10 +23,19 @@ fake_downloader <- function(src = bundled_dat_path()) {
 local_pslr_clean <- function(env = parent.frame()) {
   dir <- withr::local_tempdir(.local_envir = env)
   withr::local_options(
-    pslr.cache_dir = dir, pslr.downloader = NULL, pslr.max_bytes = NULL,
+    pslr.cache_dir = dir,
+    pslr.downloader = NULL,
+    pslr.max_bytes = NULL,
     .local_envir = env
   )
-  psl_reset_active()
-  withr::defer(psl_reset_active(), envir = env)
+  reset_active_for_test()
+  withr::defer(reset_active_for_test(), envir = env)
   dir
+}
+
+reset_active_for_test <- function() {
+  # Nulling the state discards the engine and its cache; the next query lazily
+  # rebuilds a fresh engine carrying a fresh empty cache.
+  the_matcher$state <- NULL
+  invisible(NULL)
 }

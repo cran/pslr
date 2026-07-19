@@ -507,6 +507,33 @@ cache. <code>psl_use()</code> chooses which list backs the session.</p>
 <p>Activation is session-only and validated before any state changes; a
 failed refresh never replaces a working cache or active list.</p>
 </div>
+<div id="multiple-lists-with-engines" class="section level2">
+<h2>Multiple lists with engines</h2>
+<p><code>psl_use()</code> switches the one session-global list every
+query sees by default. <code>psl_engine()</code> instead builds a
+self-contained engine you can hold in a variable and query independently
+— so you can work with several lists at once, or give a component its
+own list, without mutating global session state. Every query function
+takes an <code>engine =</code> argument that threads a specific engine
+through that one call.</p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a>engine <span class="ot">&lt;-</span> <span class="fu">psl_engine</span>(<span class="st">&quot;bundled&quot;</span>)</span>
+<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a><span class="fu">public_suffix</span>(<span class="st">&quot;example.co.uk&quot;</span>, <span class="at">engine =</span> engine)</span>
+<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a><span class="co">#&gt; [1] &quot;co.uk&quot;</span></span>
+<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a><span class="fu">suffix_extract</span>(<span class="st">&quot;www.example.co.uk&quot;</span>, <span class="at">engine =</span> engine)</span>
+<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a><span class="co">#&gt;               input              host subdomain  domain suffix</span></span>
+<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a><span class="co">#&gt; 1 www.example.co.uk www.example.co.uk       www example  co.uk</span></span>
+<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a><span class="co">#&gt;   registrable_domain</span></span>
+<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a><span class="co">#&gt; 1      example.co.uk</span></span></code></pre></div>
+<p>An engine holds a compiled matcher backed by a C++ external pointer,
+which does not serialize across R sessions or parallel worker processes:
+saving and reloading an engine, or sending one to a worker, does not
+carry the matcher. This is why engines are described as process-local.
+To persist or ship an engine, record its snapshot descriptor with
+<code>psl_version()</code> and rebuild the engine in the target
+process:</p>
+<div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="co"># In the target process, rebuild from a recorded snapshot file:</span></span>
+<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a>engine <span class="ot">&lt;-</span> <span class="fu">psl_engine</span>(<span class="st">&quot;path&quot;</span>, <span class="at">path =</span> <span class="st">&quot;my_list.dat&quot;</span>)</span></code></pre></div>
+</div>
 <div id="reproducibility" class="section level2">
 <h2>Reproducibility</h2>
 <p>A public-suffix result depends on both <em>which list</em> answered
@@ -514,28 +541,43 @@ and <em>how hosts were normalized</em>. <code>psl_version()</code>
 reports both — the source-snapshot provenance and the runtime
 normalization identifiers — so a result can be reproduced later. Record
 this row alongside reproducibility-sensitive output.</p>
-<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="fu">psl_version</span>()</span>
-<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a><span class="co">#&gt;    source path            retrieved_at            list_date</span></span>
-<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a><span class="co">#&gt; 1 bundled &lt;NA&gt; 2026-06-15 16:18:34 UTC 2026-06-13T21:47:08Z</span></span>
-<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a><span class="co">#&gt;                                     commit   size</span></span>
-<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a><span class="co">#&gt; 1 9186eeeda85cef35b1551d00731464939c765cab 332703</span></span>
-<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a><span class="co">#&gt;                                                                  checksum</span></span>
-<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a><span class="co">#&gt; 1 sha256:54fb5c65a1e21aad963acd74a204370b5f517071e8b8e140c48de40727f0171c</span></span>
-<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a><span class="co">#&gt;   normalizer normalizer_version         normalization_profile unicode_version</span></span>
-<span id="cb12-9"><a href="#cb12-9" tabindex="-1"></a><span class="co">#&gt; 1  punycoder              1.1.0 uts46-nontransitional-std3-v1          16.0.0</span></span></code></pre></div>
+<div class="sourceCode" id="cb14"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a><span class="fu">psl_version</span>()</span>
+<span id="cb14-2"><a href="#cb14-2" tabindex="-1"></a><span class="co">#&gt;    source</span></span>
+<span id="cb14-3"><a href="#cb14-3" tabindex="-1"></a><span class="co">#&gt; 1 bundled</span></span>
+<span id="cb14-4"><a href="#cb14-4" tabindex="-1"></a><span class="co">#&gt;                                                                                                                   url</span></span>
+<span id="cb14-5"><a href="#cb14-5" tabindex="-1"></a><span class="co">#&gt; 1 https://raw.githubusercontent.com/publicsuffix/list/9186eeeda85cef35b1551d00731464939c765cab/public_suffix_list.dat</span></span>
+<span id="cb14-6"><a href="#cb14-6" tabindex="-1"></a><span class="co">#&gt;   path            retrieved_at            list_date</span></span>
+<span id="cb14-7"><a href="#cb14-7" tabindex="-1"></a><span class="co">#&gt; 1 &lt;NA&gt; 2026-06-15 16:18:34 UTC 2026-06-13T21:47:08Z</span></span>
+<span id="cb14-8"><a href="#cb14-8" tabindex="-1"></a><span class="co">#&gt;                                     commit   size</span></span>
+<span id="cb14-9"><a href="#cb14-9" tabindex="-1"></a><span class="co">#&gt; 1 9186eeeda85cef35b1551d00731464939c765cab 332703</span></span>
+<span id="cb14-10"><a href="#cb14-10" tabindex="-1"></a><span class="co">#&gt;                                                                  checksum</span></span>
+<span id="cb14-11"><a href="#cb14-11" tabindex="-1"></a><span class="co">#&gt; 1 sha256:54fb5c65a1e21aad963acd74a204370b5f517071e8b8e140c48de40727f0171c</span></span>
+<span id="cb14-12"><a href="#cb14-12" tabindex="-1"></a><span class="co">#&gt;   normalizer normalizer_version         normalization_profile unicode_version</span></span>
+<span id="cb14-13"><a href="#cb14-13" tabindex="-1"></a><span class="co">#&gt; 1  punycoder              1.2.0 uts46-nontransitional-std3-v1          16.0.0</span></span></code></pre></div>
 <p><code>psl_rules()</code> exposes the active rule table itself:</p>
-<div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a><span class="fu">nrow</span>(<span class="fu">psl_rules</span>(<span class="st">&quot;icann&quot;</span>))</span>
-<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a><span class="co">#&gt; [1] 6933</span></span>
-<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a><span class="fu">head</span>(<span class="fu">psl_rules</span>(<span class="st">&quot;private&quot;</span>), <span class="dv">3</span>)</span>
-<span id="cb13-4"><a href="#cb13-4" tabindex="-1"></a><span class="co">#&gt;      rule canonical_rule   kind section labels</span></span>
-<span id="cb13-5"><a href="#cb13-5" tabindex="-1"></a><span class="co">#&gt; 1  co.krd         co.krd normal private      2</span></span>
-<span id="cb13-6"><a href="#cb13-6" tabindex="-1"></a><span class="co">#&gt; 2 edu.krd        edu.krd normal private      2</span></span>
-<span id="cb13-7"><a href="#cb13-7" tabindex="-1"></a><span class="co">#&gt; 3  art.pl         art.pl normal private      2</span></span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a><span class="fu">nrow</span>(<span class="fu">psl_rules</span>(<span class="st">&quot;icann&quot;</span>))</span>
+<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a><span class="co">#&gt; [1] 6933</span></span>
+<span id="cb15-3"><a href="#cb15-3" tabindex="-1"></a><span class="fu">head</span>(<span class="fu">psl_rules</span>(<span class="st">&quot;private&quot;</span>), <span class="dv">3</span>)</span>
+<span id="cb15-4"><a href="#cb15-4" tabindex="-1"></a><span class="co">#&gt;      rule canonical_rule   kind section labels</span></span>
+<span id="cb15-5"><a href="#cb15-5" tabindex="-1"></a><span class="co">#&gt; 1  co.krd         co.krd normal private      2</span></span>
+<span id="cb15-6"><a href="#cb15-6" tabindex="-1"></a><span class="co">#&gt; 2 edu.krd        edu.krd normal private      2</span></span>
+<span id="cb15-7"><a href="#cb15-7" tabindex="-1"></a><span class="co">#&gt; 3  art.pl         art.pl normal private      2</span></span></code></pre></div>
 <p>If the shipped index was generated under a different normalization
 profile or Unicode version than the installed <code>punycoder</code>,
 the list is transparently rebuilt in memory from source on activation,
 so an index is never mixed with hosts normalized under a different
 profile.</p>
+<p>The list drifts from the live upstream over time, so
+<code>psl_outdated()</code> offers an offline staleness check against
+the active <code>list_date</code> — the cue to consider a
+<code>psl_refresh()</code>. It never touches the network; the snapshot
+age in days is returned in the <code>&quot;age_days&quot;</code> attribute.</p>
+<div class="sourceCode" id="cb16"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" tabindex="-1"></a><span class="fu">psl_outdated</span>() <span class="co"># older than the 180-day default?</span></span>
+<span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a><span class="co">#&gt; [1] FALSE</span></span>
+<span id="cb16-3"><a href="#cb16-3" tabindex="-1"></a><span class="co">#&gt; attr(,&quot;age_days&quot;)</span></span>
+<span id="cb16-4"><a href="#cb16-4" tabindex="-1"></a><span class="co">#&gt; [1] 35.04048</span></span>
+<span id="cb16-5"><a href="#cb16-5" tabindex="-1"></a><span class="fu">attr</span>(<span class="fu">psl_outdated</span>(), <span class="st">&quot;age_days&quot;</span>) <span class="co"># active snapshot age, in days</span></span>
+<span id="cb16-6"><a href="#cb16-6" tabindex="-1"></a><span class="co">#&gt; [1] 35.04048</span></span></code></pre></div>
 </div>
 <div id="security-and-scope-notes" class="section level2">
 <h2>Security and scope notes</h2>
@@ -556,6 +598,31 @@ grouping, not proof of control.</li>
 per-session global state; there is no per-call list switching.
 Concurrent per-list queries are out of scope for this release.</li>
 </ul>
+</div>
+<div id="see-also" class="section level2">
+<h2>See also</h2>
+<p><code>pslr</code> is part of a small ecosystem of R packages by the
+same author:</p>
+<ul>
+<li><strong><a href="https://bart-turczynski.github.io/punycoder/">punycoder</a></strong>
+— the Punycode and IDNA codec that <code>pslr</code> uses for host
+canonicalization. Use it directly for raw Unicode ↔︎ ACE round-trips
+outside the PSL context.</li>
+<li><strong><a href="https://bart-turczynski.github.io/rurl/">rurl</a></strong> — full
+URL parsing, normalization, cleaning, and joining toolkit that uses
+<code>pslr</code> as its PSL engine. Reach for it when you need to work
+with complete URLs rather than bare hostnames.</li>
+</ul>
+</div>
+<div id="acknowledgments" class="section level2">
+<h2>Acknowledgments</h2>
+<p><code>pslr</code> serves the <a href="https://publicsuffix.org">Public Suffix List</a>, maintained by
+Mozilla and the wider community under the Mozilla Public License 2.0,
+and delegates host normalization (UTS #46 / IDNA) to the sibling
+<code>punycoder</code> package. Its matcher is built on
+<code>cpp11</code>.</p>
+<p>The full list of credits — prior art, dependencies, the standards
+this code implements, and the data sources it serves — is in <a href="https://github.com/bart-turczynski/pslr/blob/main/ACKNOWLEDGMENTS.md"><code>ACKNOWLEDGMENTS.md</code></a>.</p>
 </div>
 
 

@@ -21,7 +21,8 @@ test_that("section filters before prevailing-rule selection", {
   expect_identical(public_suffix("foo.github.io", section = "all"), "github.io")
   expect_identical(public_suffix("foo.github.io", section = "icann"), "io")
   expect_identical(
-    public_suffix("foo.github.io", section = "private"), "github.io"
+    public_suffix("foo.github.io", section = "private"),
+    "github.io"
   )
   # An ICANN host under section = "private" falls through to the default rule.
   expect_identical(public_suffix("example.com", section = "private"), "com")
@@ -35,7 +36,8 @@ test_that("unknown policy toggles the implicit default rule", {
   expect_identical(public_suffix("madeuptld", unknown = "na"), NA_character_)
   expect_identical(registrable_domain("foo.madeuptld"), "foo.madeuptld")
   expect_identical(
-    registrable_domain("foo.madeuptld", unknown = "na"), NA_character_
+    registrable_domain("foo.madeuptld", unknown = "na"),
+    NA_character_
   )
   expect_identical(registrable_domain("madeuptld"), NA_character_)
 })
@@ -49,7 +51,8 @@ cafe_nfd <- intToUtf8(c(0x63L, 0x61L, 0x66L, 0x65L, 0x0301L)) # decomposed
 test_that("output = unicode decodes A-labels; ascii is the default", {
   expect_identical(public_suffix("xn--85x722f.com.cn"), "com.cn")
   expect_identical(
-    public_suffix("a.xn--fiqs8s", output = "unicode"), zhongguo
+    public_suffix("a.xn--fiqs8s", output = "unicode"),
+    zhongguo
   )
   # U-label input, unicode output round-trips to the original script.
   expect_identical(
@@ -89,7 +92,8 @@ test_that("invalid policy returns NA by default and aborts on error", {
   out <- public_suffix(c("ok.com", "1.2.3.4", "[::1]", "a..b", NA))
   expect_identical(out, c("com", NA, NA, NA, NA))
   expect_error(
-    public_suffix(c("ok.com", "1.2.3.4"), invalid = "error"), "position 2"
+    public_suffix(c("ok.com", "1.2.3.4"), invalid = "error"),
+    "position 2"
   )
   # invalid never suppresses programming errors.
   expect_error(public_suffix("ok.com", section = "nope"), "must be one of")
@@ -103,7 +107,8 @@ test_that("explicit non-scalar option aborts even when equal to the default", {
   # Repro: passing the full default vector explicitly must not be mistaken for
   # the untouched default; option arguments must be scalar (PRD s5.2).
   expect_error(
-    public_suffix("ok.com", invalid = c("na", "error")), "must be one of"
+    public_suffix("ok.com", invalid = c("na", "error")),
+    "must be one of"
   )
   expect_error(
     public_suffix("ok.com", section = c("all", "icann", "private")),
@@ -114,7 +119,8 @@ test_that("explicit non-scalar option aborts even when equal to the default", {
     "must be one of"
   )
   expect_error(
-    is_public_suffix("ok.com", unknown = c("default", "na")), "must be one of"
+    is_public_suffix("ok.com", unknown = c("default", "na")),
+    "must be one of"
   )
   expect_error(
     public_suffix_rule("ok.com", section = c("all", "icann", "private")),
@@ -126,7 +132,7 @@ test_that("omitted options use their first choice as the default", {
   # The untouched default must still resolve, across every wrapper and option.
   expect_identical(public_suffix("example.com"), "com")
   expect_identical(registrable_domain("www.example.co.uk"), "example.co.uk")
-  expect_identical(is_public_suffix("com"), TRUE)
+  expect_true(is_public_suffix("com"))
   expect_identical(public_suffix_rule("example.com")$rule, "com")
 })
 
@@ -134,7 +140,7 @@ test_that("vector functions are length-preserving and name-preserving", {
   x <- c(a = "example.com", b = "x.co.uk", c = NA)
   ps <- public_suffix(x)
   expect_length(ps, 3L)
-  expect_identical(names(ps), c("a", "b", "c"))
+  expect_named(ps, c("a", "b", "c"))
   expect_identical(unname(ps), c("com", "co.uk", NA))
   expect_named(is_public_suffix(x), c("a", "b", "c"))
 })
@@ -150,6 +156,34 @@ test_that("zero-length input returns a zero-length typed vector", {
   expect_identical(public_suffix(character(0)), character(0))
   expect_identical(registrable_domain(character(0)), character(0))
   expect_identical(is_public_suffix(character(0)), logical(0))
+})
+
+test_that("psl_query_cols derives only the requested string columns", {
+  engine <- psl_default_engine()
+  cols <- psl_query_cols(
+    engine,
+    c("www.example.co.uk", "com"),
+    "all",
+    "default",
+    "na",
+    fields = "public_suffix"
+  )
+  # The requested column is derived correctly...
+  expect_identical(cols$public_suffix, c("co.uk", "com"))
+  # ...while the unrequested heavy string columns come back NA (not derived),
+  # even though the offsets/enum columns are always present.
+  expect_identical(cols$registrable_domain, c(NA_character_, NA_character_))
+  expect_identical(cols$rule, c(NA_character_, NA_character_))
+  expect_identical(cols$kind, c("normal", "normal"))
+})
+
+test_that("thin single-string wrappers are unchanged by projection", {
+  x <- c("www.example.co.uk", "foo.github.io", "com")
+  expect_identical(public_suffix(x), c("co.uk", "github.io", "com"))
+  expect_identical(
+    registrable_domain(x),
+    c("example.co.uk", "foo.github.io", NA_character_)
+  )
 })
 
 test_that("zero-length non-character input is a type error, not empty output", {

@@ -7,29 +7,38 @@
 # below. `unknown` and `output` are applied here, after the cache, so they never
 # affect the cache key (PRD s8.2).
 
-# Match a scalar option argument against its choices. When the caller did not
-# supply the argument (`supplied = FALSE`, i.e. `missing()` at the call site),
-# the formal's full choice vector selects the first choice; any value the caller
-# does supply must be a single string drawn from the choices, so non-scalar or
-# unknown values abort -- `invalid` never suppresses these programming errors
-# (PRD s5.2). Detecting "supplied" via `missing()` rather than comparing against
-# the choice vector means an explicit non-scalar argument that happens to equal
-# the default (e.g. `invalid = c("na", "error")`) still aborts.
-match_opt <- function(value, choices, name, supplied) {
-  if (!supplied) {
-    return(choices[1L])
-  }
+# Validate a scalar option argument against its choices, returning it unchanged.
+# The value must be a single non-NA string drawn from `choices`; anything else
+# (non-scalar, non-character, NA, or an unknown value) aborts -- these are
+# programming errors that `invalid` never suppresses (PRD s5.2). Each option
+# carries a scalar formal default that is a member of `choices`, so an omitted
+# argument arrives as its default and passes unchanged; an explicit value equal
+# to the default takes the same path, while an explicit non-scalar (e.g.
+# `invalid = c("na", "error")`) still aborts on the length-1 check.
+check_choice <- function(value, choices, arg) {
   scalar_string <- length(value) == 1L && is.character(value) && !is.na(value)
   if (!scalar_string || !value %in% choices) {
     stop(
       sprintf(
-        "`%s` must be one of: %s.", name,
+        "`%s` must be one of: %s.",
+        arg,
         paste0("\"", choices, "\"", collapse = ", ")
       ),
       call. = FALSE
     )
   }
   value
+}
+
+# Validate the three option arguments every query function shares (`section`,
+# `unknown`, `invalid`) and return them as a list; `output` is validated by the
+# callers that accept it.
+resolve_common_opts <- function(section, unknown, invalid) {
+  list(
+    section = check_choice(section, c("all", "icann", "private"), "section"),
+    unknown = check_choice(unknown, c("default", "na"), "unknown"),
+    invalid = check_choice(invalid, c("na", "error"), "invalid")
+  )
 }
 
 # Append the terminal root dot where the input carried one and the value is not
@@ -40,15 +49,43 @@ restore_root_dot <- function(x, had_dot) {
   x
 }
 
-# Decode canonical ASCII A-labels to Unicode, leaving NA untouched (PRD s6.3).
-decode_ascii <- function(x) {
-  # Decode only real A-labels: skip NA and the empty string. puny_decode("")
-  # returns NA, which would turn a documented empty subdomain ("") into NA.
-  ok <- !is.na(x) & nzchar(x)
-  if (any(ok)) {
-    x[ok] <- punycoder::puny_decode(x[ok], strict = FALSE)
+# Decode canonical ASCII A-labels to Unicode across one or more parallel
+# columns, leaving NA untouched (PRD s6.3). The distinct decode-eligible values
+# are pooled across every column and crossed into punycoder::puny_decode()
+# exactly once, then mapped back to each position -- so N identical outputs (and
+# A-labels shared by overlapping columns like suffix/registrable/host) are
+# decoded only once. Equal input strings decode identically, so deduplication is
+# byte-identical to decoding each position independently. Per-element semantics
+# are preserved exactly: NA in -> NA out (never decoded); "" in -> "" out (the
+# nzchar guard is load-bearing -- puny_decode("") returns NA, which would turn a
+# documented empty subdomain into NA); any other value -> its
+# puny_decode(strict = FALSE) result. Returns the decoded columns as a list, in
+# the argument order.
+decode_ascii_pool <- function(...) {
+  cols <- list(...)
+  eligible <- lapply(cols, \(x) !is.na(x) & nzchar(x))
+  pool <- unique(unlist(
+    Map(\(x, ok) x[ok], cols, eligible),
+    use.names = FALSE
+  ))
+  if (length(pool)) {
+    decoded <- punycoder::puny_decode(pool, strict = FALSE)
+    cols <- Map(
+      function(x, ok) {
+        x[ok] <- decoded[match(x[ok], pool)]
+        x
+      },
+      cols,
+      eligible
+    )
   }
-  x
+  cols
+}
+
+# Single-column convenience wrapper over decode_ascii_pool() for the
+# length-preserving accessors (`public_suffix()` / `registrable_domain()`).
+decode_ascii <- function(x) {
+  decode_ascii_pool(x)[[1L]]
 }
 
 # Re-attach the names of `domain` to a length-preserving result (PRD s7.1).
@@ -57,53 +94,110 @@ name_like <- function(out, domain) {
   out
 }
 
-# Build the shared per-element result frame used by every public function.
-# Returns canonical ASCII (no terminal dot) match fields plus the input status,
-# canonical host, label counts, and the `had_dot` flag. The `unknown = "na"`
-# policy is applied here by erasing the implicit-default rule's derived fields;
-# `output` and terminal-dot restoration are left to the callers.
-psl_query_frame <- function(domain, section, unknown, invalid) {
+# Build the shared per-element result columns used by every public function.
+# Returns a plain LIST of parallel column vectors (not a data.frame): canonical
+# ASCII (no terminal dot) match fields plus the input status, canonical host,
+# the `had_dot` flag, and the byte offsets `ps_start` / `rd_start`
+# (used by `suffix_extract()` to slice out the registrant label and subdomain
+# without a per-row `strsplit`). Returning a bare list avoids the ~0.1-0.2 ms
+# `data.frame()` construction on every call: the length-preserving accessors
+# (`public_suffix()` / `registrable_domain()` / `is_public_suffix()`) read the
+# one or two columns they need directly, and only `suffix_extract()` /
+# `public_suffix_rule()` pay for a `data.frame()` -- once, at the end. The
+# `unknown = "na"` policy is applied here by erasing the implicit-default rule's
+# derived fields; `output` and terminal-dot restoration are left to the callers.
+# The `engine` is threaded in explicitly by the callers (each resolves the
+# default engine once) rather than fetched from the global state here.
+psl_query_cols <- function(
+  engine,
+  domain,
+  section,
+  unknown,
+  invalid,
+  fields = psl_result_char_cols
+) {
+  if (!inherits(engine, "psl_engine")) {
+    stop(
+      "`engine` must be a `psl_engine` object, e.g. from `psl_engine()`.",
+      call. = FALSE
+    )
+  }
   canon <- psl_canonicalize(domain, invalid)
   n <- length(canon$input)
-  public_suffix <- rep(NA_character_, n)
-  registrable_domain <- rep(NA_character_, n)
-  rule <- rep(NA_character_, n)
-  kind <- rep(NA_character_, n)
-  rule_section <- rep(NA_character_, n)
-  ps_depth <- rep(NA_integer_, n)
-  n_labels <- rep(NA_integer_, n)
-
   valid <- canon$status == "ok"
+
+  # The eight match columns start NA (via the RESULT schema) so invalid inputs
+  # stay NA; valid cores are resolved once and copied in column by column. Only
+  # the string columns named in `fields` are derived (kind/rule_section and the
+  # offsets are always present); the copy loop and the `unknown = "na"` drop
+  # below are shape-preserving, so NA-ing an unrequested column is inert.
+  m <- psl_match_alloc(n)
   if (any(valid)) {
-    res <- psl_resolve_cores(canon$core[valid], section)
-    public_suffix[valid] <- res$public_suffix
-    registrable_domain[valid] <- res$registrable_domain
-    rule[valid] <- res$rule
-    kind[valid] <- res$kind
-    rule_section[valid] <- res$rule_section
-    ps_depth[valid] <- res$ps_depth
-    n_labels[valid] <- lengths(strsplit(canon$core[valid], ".", fixed = TRUE))
+    res <- psl_resolve_cores(engine, canon$core[valid], section, fields)
+    for (col in psl_result_cols) {
+      m[[col]][valid] <- res[[col]]
+    }
   }
 
+  # `unknown = "na"` erases the implicit-default rule's derived fields.
   if (identical(unknown, "na")) {
-    drop <- !is.na(kind) & kind == "default"
-    public_suffix[drop] <- NA_character_
-    registrable_domain[drop] <- NA_character_
-    rule[drop] <- NA_character_
-    rule_section[drop] <- NA_character_
-    kind[drop] <- NA_character_
-    ps_depth[drop] <- NA_integer_
+    drop <- !is.na(m$kind) & m$kind == "default"
+    for (col in psl_result_char_cols) {
+      m[[col]][drop] <- NA_character_
+    }
+    m$ps_depth[drop] <- NA_integer_
   }
 
-  data.frame(
-    # unname so a named `domain` cannot become data.frame row names (PRD s7.2).
-    input = unname(canon$input), status = canon$status, had_dot = canon$had_dot,
-    host_ascii = canon$host, core = canon$core,
-    n_labels = n_labels, ps_depth = ps_depth,
-    public_suffix = public_suffix, registrable_domain = registrable_domain,
-    rule = rule, kind = kind, rule_section = rule_section,
-    stringsAsFactors = FALSE
+  list(
+    # unname so a named `domain` cannot become data.frame row names when a
+    # caller wraps these columns in a data.frame (PRD s7.2).
+    input = unname(canon$input),
+    status = canon$status,
+    had_dot = canon$had_dot,
+    host_ascii = canon$host,
+    core = canon$core,
+    ps_depth = m$ps_depth,
+    ps_start = m$ps_start,
+    rd_start = m$rd_start,
+    public_suffix = m$public_suffix,
+    registrable_domain = m$registrable_domain,
+    rule = m$rule,
+    kind = m$kind,
+    rule_section = m$rule_section
   )
+}
+
+# Shared body of the length-preserving single-string accessors
+# `public_suffix()` and `registrable_domain()`: they differ only in which
+# result column they read (`field`) and, via the same name, which `fields`
+# projection they request. Validates the common opts and `output`, queries the
+# given `engine`, derives just `field`, restores the terminal root dot, decodes
+# A-labels to Unicode on demand, and re-attaches the names of `domain`.
+psl_query_vector <- function(
+  domain,
+  field,
+  section,
+  output,
+  unknown,
+  invalid,
+  engine
+) {
+  opts <- resolve_common_opts(section, unknown, invalid)
+  output <- check_choice(output, c("ascii", "unicode"), "output")
+
+  cols <- psl_query_cols(
+    engine,
+    domain,
+    opts$section,
+    opts$unknown,
+    opts$invalid,
+    fields = field
+  )
+  out <- restore_root_dot(cols[[field]], cols$had_dot)
+  if (identical(output, "unicode")) {
+    out <- decode_ascii(out)
+  }
+  name_like(out, domain)
 }
 
 #' Public suffix of a host
@@ -128,6 +222,10 @@ psl_query_frame <- function(domain, section, unknown, invalid) {
 #' @param invalid `"na"` (default) returns `NA` for each invalid element without
 #'   a warning; `"error"` aborts on the first invalid element, reporting its
 #'   1-based index.
+#' @param engine The `psl_engine` to query against; defaults to the
+#'   session-global engine selected by `psl_use()`, so most callers never set
+#'   it. Pass an engine from `psl_engine()` to resolve hosts against a specific
+#'   snapshot in isolation.
 #'
 #' @section Input contract:
 #' `NA` is treated as missing (returns `NA`), not invalid. Invalid elements
@@ -146,26 +244,23 @@ psl_query_frame <- function(domain, section, unknown, invalid) {
 #' public_suffix("example.com.")
 #' public_suffix("madeuptld", unknown = "na")
 #' @export
-public_suffix <- function(domain,
-                          section = c("all", "icann", "private"),
-                          output = c("ascii", "unicode"),
-                          unknown = c("default", "na"),
-                          invalid = c("na", "error")) {
-  section <- match_opt(section, c("all", "icann", "private"), "section",
-                       !missing(section))
-  output <- match_opt(output, c("ascii", "unicode"), "output",
-                      !missing(output))
-  unknown <- match_opt(unknown, c("default", "na"), "unknown",
-                       !missing(unknown))
-  invalid <- match_opt(invalid, c("na", "error"), "invalid",
-                       !missing(invalid))
-
-  fr <- psl_query_frame(domain, section, unknown, invalid)
-  out <- restore_root_dot(fr$public_suffix, fr$had_dot)
-  if (identical(output, "unicode")) {
-    out <- decode_ascii(out)
-  }
-  name_like(out, domain)
+public_suffix <- function(
+  domain,
+  section = "all",
+  output = "ascii",
+  unknown = "default",
+  invalid = "na",
+  engine = psl_default_engine()
+) {
+  psl_query_vector(
+    domain,
+    "public_suffix",
+    section,
+    output,
+    unknown,
+    invalid,
+    engine
+  )
 }
 
 #' Registrable domain of a host
@@ -184,26 +279,23 @@ public_suffix <- function(domain,
 #' registrable_domain("com")
 #' registrable_domain("foo.madeuptld", unknown = "na")
 #' @export
-registrable_domain <- function(domain,
-                               section = c("all", "icann", "private"),
-                               output = c("ascii", "unicode"),
-                               unknown = c("default", "na"),
-                               invalid = c("na", "error")) {
-  section <- match_opt(section, c("all", "icann", "private"), "section",
-                       !missing(section))
-  output <- match_opt(output, c("ascii", "unicode"), "output",
-                      !missing(output))
-  unknown <- match_opt(unknown, c("default", "na"), "unknown",
-                       !missing(unknown))
-  invalid <- match_opt(invalid, c("na", "error"), "invalid",
-                       !missing(invalid))
-
-  fr <- psl_query_frame(domain, section, unknown, invalid)
-  out <- restore_root_dot(fr$registrable_domain, fr$had_dot)
-  if (identical(output, "unicode")) {
-    out <- decode_ascii(out)
-  }
-  name_like(out, domain)
+registrable_domain <- function(
+  domain,
+  section = "all",
+  output = "ascii",
+  unknown = "default",
+  invalid = "na",
+  engine = psl_default_engine()
+) {
+  psl_query_vector(
+    domain,
+    "registrable_domain",
+    section,
+    output,
+    unknown,
+    invalid,
+    engine
+  )
 }
 
 #' Is a host itself a public suffix?
@@ -226,22 +318,50 @@ registrable_domain <- function(domain,
 #' is_public_suffix("madeuptld")
 #' is_public_suffix("madeuptld", unknown = "na")
 #' @export
-is_public_suffix <- function(domain,
-                             section = c("all", "icann", "private"),
-                             unknown = c("default", "na"),
-                             invalid = c("na", "error")) {
-  section <- match_opt(section, c("all", "icann", "private"), "section",
-                       !missing(section))
-  unknown <- match_opt(unknown, c("default", "na"), "unknown",
-                       !missing(unknown))
-  invalid <- match_opt(invalid, c("na", "error"), "invalid",
-                       !missing(invalid))
+is_public_suffix <- function(
+  domain,
+  section = "all",
+  unknown = "default",
+  invalid = "na",
+  engine = psl_default_engine()
+) {
+  opts <- resolve_common_opts(section, unknown, invalid)
 
-  fr <- psl_query_frame(domain, section, unknown, invalid)
+  cols <- psl_query_cols(
+    engine,
+    domain,
+    opts$section,
+    opts$unknown,
+    opts$invalid,
+    fields = "public_suffix"
+  )
   out <- rep(NA, length(domain))
-  resolved <- !is.na(fr$public_suffix)
-  out[resolved] <- fr$n_labels[resolved] == fr$ps_depth[resolved]
+  resolved <- !is.na(cols$public_suffix)
+  out[resolved] <- cols$ps_start[resolved] == 1L
   name_like(out, domain)
+}
+
+# Slice the registrant label and subdomain straight out of the canonical core
+# using the byte offsets from the matcher, replacing a per-row `strsplit`. In a
+# core `subdomain.domain.suffix`, `rd_start` points at the registrable domain
+# (`domain.suffix`) and `ps_start` at the suffix, so the registrant label spans
+# `[rd_start, ps_start - 2]` (dropping the dot at `ps_start - 1`) and the
+# subdomain is `[1, rd_start - 2]`. A registrable domain starting at position 1
+# has no subdomain (`""`), matching the old `cut > 1` rule. Returns a two-column
+# list (`domain`, `subdomain`), both NA where there is no registrable domain.
+psl_slice_registrant <- function(cols) {
+  n <- length(cols$input)
+  domain_label <- rep(NA_character_, n)
+  subdomain <- rep(NA_character_, n)
+  has_rd <- !is.na(cols$registrable_domain)
+  if (any(has_rd)) {
+    core_rd <- cols$core[has_rd]
+    rd0 <- cols$rd_start[has_rd]
+    ps0 <- cols$ps_start[has_rd]
+    domain_label[has_rd] <- substr(core_rd, rd0, ps0 - 2L)
+    subdomain[has_rd] <- ifelse(rd0 > 1L, substr(core_rd, 1L, rd0 - 2L), "")
+  }
+  list(domain = domain_label, subdomain = subdomain)
 }
 
 #' Split hosts into subdomain, registrant label, and public suffix
@@ -263,52 +383,58 @@ is_public_suffix <- function(domain,
 #' suffix_extract("www.example.co.uk")
 #' suffix_extract(c("example.com", "com", NA))
 #' @export
-suffix_extract <- function(domain,
-                           section = c("all", "icann", "private"),
-                           output = c("ascii", "unicode"),
-                           unknown = c("default", "na"),
-                           invalid = c("na", "error")) {
-  section <- match_opt(section, c("all", "icann", "private"), "section",
-                       !missing(section))
-  output <- match_opt(output, c("ascii", "unicode"), "output",
-                      !missing(output))
-  unknown <- match_opt(unknown, c("default", "na"), "unknown",
-                       !missing(unknown))
-  invalid <- match_opt(invalid, c("na", "error"), "invalid",
-                       !missing(invalid))
+suffix_extract <- function(
+  domain,
+  section = "all",
+  output = "ascii",
+  unknown = "default",
+  invalid = "na",
+  engine = psl_default_engine()
+) {
+  opts <- resolve_common_opts(section, unknown, invalid)
+  output <- check_choice(output, c("ascii", "unicode"), "output")
 
-  fr <- psl_query_frame(domain, section, unknown, invalid)
-  n <- nrow(fr)
-  host <- fr$host_ascii
-  suffix <- restore_root_dot(fr$public_suffix, fr$had_dot)
-  registrable <- restore_root_dot(fr$registrable_domain, fr$had_dot)
-  domain_label <- rep(NA_character_, n)
-  subdomain <- rep(NA_character_, n)
-
-  has_rd <- !is.na(fr$registrable_domain)
-  for (i in which(has_rd)) {
-    labels <- strsplit(fr$core[i], ".", fixed = TRUE)[[1L]]
-    cut <- fr$n_labels[i] - fr$ps_depth[i] # index of the registrant label
-    domain_label[i] <- labels[cut]
-    subdomain[i] <- if (cut > 1L) {
-      paste(labels[seq_len(cut - 1L)], collapse = ".")
-    } else {
-      ""
-    }
-  }
+  cols <- psl_query_cols(
+    engine,
+    domain,
+    opts$section,
+    opts$unknown,
+    opts$invalid,
+    fields = c("public_suffix", "registrable_domain")
+  )
+  host <- cols$host_ascii
+  suffix <- restore_root_dot(cols$public_suffix, cols$had_dot)
+  registrable <- restore_root_dot(cols$registrable_domain, cols$had_dot)
+  parts <- psl_slice_registrant(cols)
+  domain_label <- parts$domain
+  subdomain <- parts$subdomain
 
   if (identical(output, "unicode")) {
-    host <- decode_ascii(host)
-    suffix <- decode_ascii(suffix)
-    registrable <- decode_ascii(registrable)
-    domain_label <- decode_ascii(domain_label)
-    subdomain <- decode_ascii(subdomain)
+    # One pooled puny_decode() crossing for all five columns: suffix,
+    # registrable, and host share A-labels heavily, so decode distinct values
+    # just once.
+    decoded <- decode_ascii_pool(
+      host,
+      suffix,
+      registrable,
+      domain_label,
+      subdomain
+    )
+    host <- decoded[[1L]]
+    suffix <- decoded[[2L]]
+    registrable <- decoded[[3L]]
+    domain_label <- decoded[[4L]]
+    subdomain <- decoded[[5L]]
   }
 
   data.frame(
-    input = fr$input, host = host, subdomain = subdomain,
-    domain = domain_label, suffix = suffix,
-    registrable_domain = registrable, stringsAsFactors = FALSE
+    input = cols$input,
+    host = host,
+    subdomain = subdomain,
+    domain = domain_label,
+    suffix = suffix,
+    registrable_domain = registrable,
+    stringsAsFactors = FALSE
   )
 }
 
@@ -331,25 +457,30 @@ suffix_extract <- function(domain,
 #' public_suffix_rule("www.example.co.uk")
 #' public_suffix_rule("madeuptld")
 #' @export
-public_suffix_rule <- function(domain,
-                               section = c("all", "icann", "private"),
-                               unknown = c("default", "na"),
-                               invalid = c("na", "error")) {
-  section <- match_opt(section, c("all", "icann", "private"), "section",
-                       !missing(section))
-  unknown <- match_opt(unknown, c("default", "na"), "unknown",
-                       !missing(unknown))
-  invalid <- match_opt(invalid, c("na", "error"), "invalid",
-                       !missing(invalid))
+public_suffix_rule <- function(
+  domain,
+  section = "all",
+  unknown = "default",
+  invalid = "na",
+  engine = psl_default_engine()
+) {
+  opts <- resolve_common_opts(section, unknown, invalid)
 
-  fr <- psl_query_frame(domain, section, unknown, invalid)
+  cols <- psl_query_cols(
+    engine,
+    domain,
+    opts$section,
+    opts$unknown,
+    opts$invalid,
+    fields = c("public_suffix", "registrable_domain", "rule")
+  )
   data.frame(
-    input = fr$input,
-    host_ascii = fr$host_ascii,
-    rule = fr$rule,
-    kind = fr$kind,
-    rule_section = fr$rule_section,
-    public_suffix_ascii = restore_root_dot(fr$public_suffix, fr$had_dot),
+    input = cols$input,
+    host_ascii = cols$host_ascii,
+    rule = cols$rule,
+    kind = cols$kind,
+    rule_section = cols$rule_section,
+    public_suffix_ascii = restore_root_dot(cols$public_suffix, cols$had_dot),
     stringsAsFactors = FALSE
   )
 }

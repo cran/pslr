@@ -5,7 +5,8 @@ test_that("psl_use validates the source and the path argument", {
   expect_error(psl_use("nope"), "must be one of")
   # An explicit non-scalar source aborts, even when equal to the default vector.
   expect_error(
-    psl_use(c("bundled", "cache", "path")), "must be one of"
+    psl_use(c("bundled", "cache", "path")),
+    "must be one of"
   )
   expect_error(psl_use("bundled", path = "x"), "only used when")
   expect_error(psl_use("path"), "single file path")
@@ -15,6 +16,28 @@ test_that("psl_use validates the source and the path argument", {
 test_that("psl_use('cache') errors with remediation when no cache exists", {
   local_pslr_clean()
   expect_error(psl_use("cache"), "No validated PSL cache")
+})
+
+test_that("psl_use('cache') reports a missing source file with remediation", {
+  dir <- local_pslr_clean()
+  withr::local_options(pslr.downloader = fake_downloader())
+  psl_refresh(force = TRUE)
+  cur <- readRDS(file.path(dir, "current.rds"))
+  unlink(file.path(dir, cur$dat_file))
+
+  expect_error(psl_use("cache"), "source file is missing")
+  expect_error(psl_use("cache"), "psl_refresh\\(force = TRUE\\)")
+})
+
+test_that("psl_use('cache') reports a checksum mismatch with remediation", {
+  dir <- local_pslr_clean()
+  withr::local_options(pslr.downloader = fake_downloader())
+  psl_refresh(force = TRUE)
+  cur <- readRDS(file.path(dir, "current.rds"))
+  writeLines("changed", file.path(dir, cur$dat_file))
+
+  expect_error(psl_use("cache"), "checksum mismatch")
+  expect_error(psl_use("cache"), "psl_refresh\\(force = TRUE\\)")
 })
 
 test_that("psl_use('bundled') is the offline default and returns metadata", {
@@ -43,7 +66,8 @@ test_that("psl_use('path') rejects a file missing an official section", {
     only_icann
   )
   expect_error(
-    psl_use("path", path = only_icann), "both an ICANN and a PRIVATE section"
+    psl_use("path", path = only_icann),
+    "both an ICANN and a PRIVATE section"
   )
 })
 
@@ -52,15 +76,21 @@ test_that("psl_use('path') rejects a file with a repeated section", {
   repeated <- tempfile(fileext = ".dat")
   writeLines(
     c(
-      "// ===BEGIN ICANN DOMAINS===", "com", "// ===END ICANN DOMAINS===",
-      "// ===BEGIN ICANN DOMAINS===", "net", "// ===END ICANN DOMAINS===",
-      "// ===BEGIN PRIVATE DOMAINS===", "github.io",
+      "// ===BEGIN ICANN DOMAINS===",
+      "com",
+      "// ===END ICANN DOMAINS===",
+      "// ===BEGIN ICANN DOMAINS===",
+      "net",
+      "// ===END ICANN DOMAINS===",
+      "// ===BEGIN PRIVATE DOMAINS===",
+      "github.io",
       "// ===END PRIVATE DOMAINS==="
     ),
     repeated
   )
   expect_error(
-    psl_use("path", path = repeated), "appears more than once"
+    psl_use("path", path = repeated),
+    "appears more than once"
   )
 })
 
@@ -79,7 +109,7 @@ test_that("switching lists clears the match-result cache", {
   local_pslr_clean()
   psl_use("bundled")
   public_suffix("www.example.com") # populate the cache
-  expect_gt(psl_cache_env$n, 0L)
+  expect_gt(active_cache()$n, 0L)
   psl_use("path", path = bundled_dat_path())
-  expect_identical(psl_cache_env$n, 0L)
+  expect_identical(active_cache()$n, 0L)
 })

@@ -1,4 +1,27 @@
+
+<!-- README.md is generated from README.Rmd. Please edit that file -->
+
+<!-- Regenerate with: devtools::build_readme() -->
+
+<!-- CI (verify.yml) fails if README.md is out of sync with README.Rmd. -->
+
 # pslr
+
+<!-- badges: start -->
+
+[![Verify](https://github.com/bart-turczynski/pslr/actions/workflows/verify.yml/badge.svg)](https://github.com/bart-turczynski/pslr/actions/workflows/verify.yml)
+[![CRAN status](https://www.r-pkg.org/badges/version/pslr)](https://CRAN.R-project.org/package=pslr)
+[![CRAN downloads](https://cranlogs.r-pkg.org/badges/pslr)](https://CRAN.R-project.org/package=pslr)
+[![Codecov coverage](https://codecov.io/gh/bart-turczynski/pslr/branch/main/graph/badge.svg)](https://app.codecov.io/gh/bart-turczynski/pslr)
+[![Lifecycle: stable](https://img.shields.io/badge/lifecycle-stable-brightgreen.svg)](https://lifecycle.r-lib.org/articles/stages.html#stable)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20973660.svg)](https://doi.org/10.5281/zenodo.20973660)
+[![Zenodo](https://img.shields.io/badge/Zenodo-all_software-1682D4?logo=zenodo&logoColor=white)](https://zenodo.org/search?q=metadata.creators.person_or_org.identifiers.identifier:0000-0002-8788-7980)
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr.svg?type=shield&issueType=license)](https://app.fossa.com/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr?ref=badge_shield&issueType=license)
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr.svg?type=shield&issueType=security)](https://app.fossa.com/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr?ref=badge_shield&issueType=security)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13430/badge)](https://www.bestpractices.dev/projects/13430)
+[![Security audit](https://github.com/bart-turczynski/pslr/actions/workflows/security-audit.yml/badge.svg)](https://github.com/bart-turczynski/pslr/actions/workflows/security-audit.yml)
+[![OSV audit](https://github.com/bart-turczynski/pslr/actions/workflows/osv-audit.yml/badge.svg)](https://github.com/bart-turczynski/pslr/actions/workflows/osv-audit.yml)
+<!-- badges: end -->
 
 A focused, spec-complete implementation of the
 [Public Suffix List](https://publicsuffix.org) (PSL) for R. `pslr` bundles a
@@ -15,9 +38,15 @@ queries.
 
 ## Installation
 
-Install from GitHub:
+Install the released version from CRAN:
 
-```r
+``` r
+install.packages("pslr")
+```
+
+Or the development version from GitHub:
+
+``` r
 # install.packages("pak")
 pak::pak("bart-turczynski/pslr")
 ```
@@ -27,23 +56,35 @@ which is installed automatically from CRAN.
 
 ## Usage
 
-```r
+``` r
 library(pslr)
 
-public_suffix("www.example.co.uk")       #> "co.uk"
-registrable_domain("www.example.co.uk")  #> "example.co.uk"
+public_suffix("www.example.co.uk")
+#> [1] "co.uk"
+registrable_domain("www.example.co.uk")
+#> [1] "example.co.uk"
 
 # ICANN vs PRIVATE sections
-public_suffix("user.github.io")                    #> "github.io"
-public_suffix("user.github.io", section = "icann") #> "io"
+public_suffix("user.github.io")
+#> [1] "github.io"
+public_suffix("user.github.io", section = "icann")
+#> [1] "io"
 
 # Explicit membership vs the implicit default rule
-is_public_suffix("madeuptld")                  #> TRUE  (implicit "*")
-is_public_suffix("madeuptld", unknown = "na")  #> NA    (explicit only)
+is_public_suffix("madeuptld")                 # implicit "*"
+#> [1] TRUE
+is_public_suffix("madeuptld", unknown = "na") # explicit only
+#> [1] NA
 
 # Split a host, or inspect the prevailing rule
 suffix_extract("blog.user.github.io")
+#>                 input                host subdomain domain    suffix
+#> 1 blog.user.github.io blog.user.github.io      blog   user github.io
+#>   registrable_domain
+#> 1     user.github.io
 public_suffix_rule("a.b.kobe.jp")
+#>         input  host_ascii      rule     kind rule_section public_suffix_ascii
+#> 1 a.b.kobe.jp a.b.kobe.jp *.kobe.jp wildcard        icann           b.kobe.jp
 ```
 
 See `vignette("introduction", package = "pslr")` for the full tour: section
@@ -56,17 +97,73 @@ A result depends on both which list answered and how hosts were normalized.
 `psl_version()` reports the active-list provenance plus the runtime
 normalization identifiers; record it alongside reproducibility-sensitive output.
 
+## How pslr compares to other PSL libraries
+
+The [Public Suffix List website](https://publicsuffix.org/learn/) catalogs
+implementations in C, C#, C++, Go, Haskell, Java, JavaScript, Perl, PHP, Python,
+Ruby, Rust, Swift, and more — but no R. `pslr` fills that gap, and it is built
+to be a *reproducibility- and correctness-first* engine rather than a quick
+suffix splitter.
+
+The table compares `pslr` with a representative set of the most established
+libraries from that catalog, across the dimensions that matter for correct,
+auditable suffix handling. ✅ first-class · ◐ partial/limited · ❌ absent.
+
+| Library (language) | Full algorithm (`*`/`!`) | ICANN / PRIVATE / both | IDN + Punycode | Offline default + explicit refresh | Queryable provenance | Compiled core | Strict input validation | Unlisted-TLD policy configurable |
+|----|:--:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
+| **pslr (R)** | ✅ | ✅ 3-way | ✅ in & out | ✅ bundled; validated HTTPS-only `psl_refresh()` | ✅ list **and** normalization identity | ✅ `cpp11` | ✅ rejects URLs, IPv4, IPv6 | ✅ `unknown=` |
+| libpsl (C) | ✅ | ✅ 3-way | ✅ | ✅ bundled; OS-package update | ◐ sha1 + mtime | ✅ | ◐ | ✅ |
+| x/net/publicsuffix (Go) | ✅ | ◐ `icann` flag | ❌ ASCII only | ✅ embedded; bump module | ◐ date constant | ✅ | ◐ | ❌ |
+| publicsuffix-go (Go) | ✅ | ◐ toggle private | ✅ | ✅ embedded | ❌ | ❌ | ◐ | ✅ |
+| psl crate (Rust) | ✅ | ◐ per-suffix type | ✅ | ✅ compiled-in | ◐ dated releases | ✅ | ❌ | ◐ |
+| tldextract (Python) | ✅ | ◐ private on/off | ✅ | ⚠ network-first; offline opt-in | ❌ | ❌ | ◐ | ❌ |
+| publicsuffixlist (Python) | ✅ | ◐ exclude private | ✅ | ✅ bundled + updater | ◐ date in version | ❌ | ❌ | ❌ |
+| public_suffix (Ruby) | ✅ | ◐ `ignore_private` | ❌ caller pre-encodes | ✅ bundled | ❌ | ❌ | ◐ | ✅ |
+| php-domain-parser (PHP) | ✅ | ✅ 3-way | ✅ | ⚠ not bundled; PSR-16 cache | ◐ `isKnown` flags | ❌ | ◐ | ◐ |
+| tldts (JS/TS) | ✅ | ◐ `allowPrivateDomains` | ✅ | ✅ embedded; npm bump | ◐ submodule pin | ◐ optional WASM | ✅ | ◐ |
+| Guava `InternetDomainName` (Java) | ◐ | ✅ registry vs public | ✅ | ◐ in-jar; bump Guava | ❌ | ❌ | ◐ | ❌ |
+
+### What `pslr` does differently
+
+- **Provenance is best-in-class.** `psl_version()` records the list identity
+  (source, commit, date, SHA-256) *and* the normalization identity (normalizer
+  package + version, profile, Unicode version). A PSL answer depends on both
+  *which list* answered and *how the host was normalized* — `pslr` is the only
+  surveyed library that surfaces both, so a result is genuinely reproducible.
+- **Conformance is verified.** The package ships the official upstream
+  `tests.txt` vectors, pinned in lockstep with the bundled snapshot and run on
+  every check.
+- **Offline by default, one hardened network path.** Every query works with zero
+  network access; `psl_refresh()` is the *only* code that touches the network —
+  HTTPS-only, credential- and downgrade-rejecting, size-capped, atomically
+  committed. This is stricter than network-first designs and pairs with the
+  reproducibility story rather than fighting it.
+- **Strict, policy-driven validation.** URLs, IPv6, dotted-decimal IPv4, and
+  malformed labels are rejected; `invalid = "na"` / `"error"` lets you choose
+  silent `NA` or a hard stop. Many libraries are deliberately lenient.
+- **Vectorized, `NA`-safe, name-preserving.** Every function operates on a whole
+  character vector — the idiomatic shape for data work in R.
+
+### Trade-offs
+
+- **Session-global active list.** There is no per-call list switching yet; the
+  active list is per-session state (`psl_use()` / `psl_refresh()`).
+- **Hostnames, not URLs.** URL-shaped input is rejected by design; parse the host
+  out first or use [`rurl`](https://bart-turczynski.github.io/rurl/).
+- **No network-first auto-fetch.** Refreshing is always explicit — a deliberate
+  choice for reproducibility, not a convenience feature.
+
 ## Development
 
 Install dependencies plus the dev tooling used by the checks:
 
-```sh
+``` sh
 Rscript -e 'pak::local_install_deps(dependencies = TRUE)'
 ```
 
 Run the same verification CI runs (lint + `R CMD check --as-cran`):
 
-```sh
+``` sh
 Rscript -e 'lints <- lintr::lint_package(); if (length(lints)) { print(lints); quit(status = 1) }' && Rscript -e 'rcmdcheck::rcmdcheck(args = "--as-cran", error_on = "warning")'
 ```
 
@@ -83,7 +180,31 @@ results are in [`docs/benchmarks.md`](https://github.com/bart-turczynski/pslr/bl
 - `tests/testthat/` — testthat tests and cucumber feature specs.
 - `vignettes/` — long-form documentation.
 - `data-raw/` — the deterministic snapshot regeneration pipeline.
-- `docs/` — durable project context (`PRD.md`, `architecture.md`, `benchmarks.md`).
+- `docs/` — durable project context: `PRD.md` (normative spec), `architecture.md`
+  (how the code is built), `decisions.md` (design-decision log), `benchmarks.md`.
+
+## Acknowledgments
+
+These packages build on data, libraries, and prior work from many others.
+See [ACKNOWLEDGMENTS.md](https://github.com/bart-turczynski/pslr/blob/main/ACKNOWLEDGMENTS.md) for the full list of thanks.
+
+## Related packages
+
+`pslr` is part of a small ecosystem of R packages by the same author:
+
+- **[punycoder](https://bart-turczynski.github.io/punycoder/)** — the Punycode and IDNA codec that `pslr` uses for host canonicalization before PSL matching. Use it directly for raw Unicode ↔ ACE round-trips.
+- **[rurl](https://bart-turczynski.github.io/rurl/)** — full URL parsing, normalization, cleaning, and joining toolkit. Uses `pslr` as its PSL engine; reach for it when you need more than domain extraction.
+
+## Citation
+
+If you use `pslr` in your work, please cite it. Run `citation("pslr")` for the
+current citation, or see [`CITATION.cff`](https://github.com/bart-turczynski/pslr/blob/main/CITATION.cff).
+
+Each release is archived on Zenodo. Cite the concept DOI
+[10.5281/zenodo.20973660](https://doi.org/10.5281/zenodo.20973660) to refer to
+the software in general (it always resolves to the latest version), or the
+version-specific DOI shown on the [Zenodo
+record](https://doi.org/10.5281/zenodo.20973660) for a particular release.
 
 ## License
 

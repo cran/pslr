@@ -4,7 +4,7 @@
 \alias{psl_use}
 \title{Choose the active Public Suffix List for this session}
 \usage{
-psl_use(source = c("bundled", "cache", "path"), path = NULL)
+psl_use(source = "bundled", path = NULL)
 }
 \arguments{
 \item{source}{Where to load the list from: \code{"bundled"} (the pinned package
@@ -33,9 +33,9 @@ runtime normalizer; they never reuse the bundled generated index.
 }
 \examples{
 psl_use("bundled")
-\dontrun{
-psl_use("cache")
-psl_use("path", path = "my_list.dat")
+if (interactive()) {
+  psl_use("cache")
+  psl_use("path", path = "my_list.dat")
 }
 }
 \seealso{
