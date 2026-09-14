@@ -22,6 +22,7 @@ test_that("bundled metadata has the documented fields and types", {
     c(
       "source",
       "url",
+      "canonical_url",
       "commit",
       "retrieved_at",
       "list_date",
@@ -36,6 +37,10 @@ test_that("bundled metadata has the documented fields and types", {
   expect_identical(meta$source, "bundled")
   expect_identical(meta$normalizer, "punycoder")
   expect_match(meta$commit, "^[0-9a-f]{40}$")
+  # `url` pins WHICH bytes shipped; `canonical_url` associates them with the
+  # refresh endpoint. Both are recorded, separately.
+  expect_match(meta$url, meta$commit, fixed = TRUE)
+  expect_identical(meta$canonical_url, psl_official_url)
   expect_match(meta$checksum, "^sha256:[0-9a-f]{64}$")
   expect_type(meta$size, "integer")
   expect_true(nzchar(meta$normalization_profile))
@@ -68,4 +73,16 @@ test_that("the real list parses cleanly under the strict build policy", {
   expect_true(all(rules$section %in% c("icann", "private")))
   expect_true(all(rules$kind %in% c("normal", "wildcard", "exception")))
   expect_gt(nrow(rules), 1000L)
+})
+
+test_that("bundled rules carry UTF-8 marks so loading is locale-clean", {
+  # Unmarked non-ASCII strings in R/sysdata.rda make `load()` warn "strings not
+  # representable in native encoding" under a non-UTF-8 locale, which every
+  # downstream package inherits on CRAN's Windows checks (PSLR-jzdhhugc). This
+  # guards a regeneration that loses the marks.
+  raw <- pslr_bundled$rules$raw
+  non_ascii <- grepl("[^\001-\177]", raw, useBytes = TRUE)
+  expect_true(any(non_ascii))
+  expect_true(all(Encoding(raw[non_ascii]) == "UTF-8"))
+  expect_true(all(validUTF8(raw)))
 })

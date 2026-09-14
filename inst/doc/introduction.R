@@ -47,13 +47,75 @@ suffix_extract("blog.user.github.io")
 public_suffix_rule(c("www.ck", "a.b.kobe.jp", "example.madeuptld"))
 
 ## ----eval = FALSE-------------------------------------------------------------
-# # Download and validate a fresh list into the user cache, then activate it:
+# # Revalidate against upstream, publish any changed bytes, and activate them:
 # psl_refresh(activate = TRUE)
 # 
 # # Switch the active list for this session:
-# psl_use("cache") # the latest refreshed snapshot
+# psl_use("cache") # the snapshot the last refresh selected
 # psl_use("bundled") # back to the shipped snapshot
 # psl_use("path", path = "my_list.dat") # a custom file
+
+## ----freshness-setup, include = FALSE-----------------------------------------
+# Build this vignette against an empty snapshot cache, so its output describes
+# a fresh installation rather than whatever the building machine refreshed.
+options(
+  pslr.cache_dir = file.path(tempdir(), "pslr-vignette-cache"),
+  pslr.config_dir = file.path(tempdir(), "pslr-vignette-config")
+)
+
+## -----------------------------------------------------------------------------
+psl_status() # the list active in this session
+psl_status("bundled")$state # the snapshot installed with the package
+
+## ----eval = FALSE-------------------------------------------------------------
+# psl_reminder(enable = TRUE) # weekly by default
+# psl_reminder(enable = TRUE, every = 30) # or a month
+# psl_reminder(enable = FALSE) # off; the interval is remembered
+# psl_reminder() # just query, writes nothing
+
+## ----eval = FALSE-------------------------------------------------------------
+# # refresh-psl.R
+# pslr::psl_refresh()
+
+## -----------------------------------------------------------------------------
+snapshots <- psl_snapshots()
+snapshots[c("checksum", "bundled", "size", "integrity")]
+
+## ----eval = FALSE-------------------------------------------------------------
+# psl_cache_prune() # referenced snapshots, plus one more
+# psl_cache_prune(keep = 0) # referenced snapshots only
+
+## ----eval = FALSE-------------------------------------------------------------
+# # After at least one psl_refresh(), the cache selection is a second snapshot:
+# changes <- psl_diff("bundled", "cache")
+# table(changes$change)
+# head(changes)
+
+## -----------------------------------------------------------------------------
+write_list <- function(private) {
+  path <- tempfile(fileext = ".dat")
+  writeLines(
+    c(
+      "// ===BEGIN ICANN DOMAINS===",
+      "com",
+      "// ===END ICANN DOMAINS===",
+      "// ===BEGIN PRIVATE DOMAINS===",
+      private,
+      "// ===END PRIVATE DOMAINS==="
+    ),
+    path
+  )
+  path
+}
+
+psl_diff(
+  write_list(c("a.example.com", "*.b.example.com")),
+  write_list(c("b.example.com", "c.example.com"))
+)
+
+## -----------------------------------------------------------------------------
+d <- psl_diff("bundled", "bundled")
+attr(d, "old_version")[c("source", "checksum")]
 
 ## -----------------------------------------------------------------------------
 engine <- psl_engine("bundled")
@@ -70,8 +132,4 @@ psl_version()
 ## -----------------------------------------------------------------------------
 nrow(psl_rules("icann"))
 head(psl_rules("private"), 3)
-
-## -----------------------------------------------------------------------------
-psl_outdated() # older than the 180-day default?
-attr(psl_outdated(), "age_days") # active snapshot age, in days
 

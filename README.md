@@ -3,24 +3,21 @@
 
 <!-- Regenerate with: devtools::build_readme() -->
 
-<!-- CI (verify.yml) fails if README.md is out of sync with README.Rmd. -->
+<!-- CI (the `readme` job in .gitlab-ci.yml) fails if README.md is out of sync with README.Rmd. -->
 
 # pslr
 
 <!-- badges: start -->
 
-[![Verify](https://github.com/bart-turczynski/pslr/actions/workflows/verify.yml/badge.svg)](https://github.com/bart-turczynski/pslr/actions/workflows/verify.yml)
 [![CRAN status](https://www.r-pkg.org/badges/version/pslr)](https://CRAN.R-project.org/package=pslr)
 [![CRAN downloads](https://cranlogs.r-pkg.org/badges/pslr)](https://CRAN.R-project.org/package=pslr)
-[![Codecov coverage](https://codecov.io/gh/bart-turczynski/pslr/branch/main/graph/badge.svg)](https://app.codecov.io/gh/bart-turczynski/pslr)
+[![Documentation](https://img.shields.io/badge/docs-pkgdown-1f75cb?logo=gitlab&logoColor=white)](https://bart-turczynski.gitlab.io/pslr/)
 [![Lifecycle: stable](https://img.shields.io/badge/lifecycle-stable-brightgreen.svg)](https://lifecycle.r-lib.org/articles/stages.html#stable)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20973660.svg)](https://doi.org/10.5281/zenodo.20973660)
 [![Zenodo](https://img.shields.io/badge/Zenodo-all_software-1682D4?logo=zenodo&logoColor=white)](https://zenodo.org/search?q=metadata.creators.person_or_org.identifiers.identifier:0000-0002-8788-7980)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr.svg?type=shield&issueType=license)](https://app.fossa.com/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr?ref=badge_shield&issueType=license)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr.svg?type=shield&issueType=security)](https://app.fossa.com/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr?ref=badge_shield&issueType=security)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13430/badge)](https://www.bestpractices.dev/projects/13430)
-[![Security audit](https://github.com/bart-turczynski/pslr/actions/workflows/security-audit.yml/badge.svg)](https://github.com/bart-turczynski/pslr/actions/workflows/security-audit.yml)
-[![OSV audit](https://github.com/bart-turczynski/pslr/actions/workflows/osv-audit.yml/badge.svg)](https://github.com/bart-turczynski/pslr/actions/workflows/osv-audit.yml)
 <!-- badges: end -->
 
 A focused, spec-complete implementation of the
@@ -44,11 +41,11 @@ Install the released version from CRAN:
 install.packages("pslr")
 ```
 
-Or the development version from GitHub:
+Or the development version from GitLab:
 
 ``` r
 # install.packages("pak")
-pak::pak("bart-turczynski/pslr")
+pak::pak("gitlab::bart-turczynski/pslr")
 ```
 
 `pslr` depends on [`punycoder`](https://cran.r-project.org/package=punycoder),
@@ -89,7 +86,37 @@ public_suffix_rule("a.b.kobe.jp")
 
 See `vignette("introduction", package = "pslr")` for the full tour: section
 choice, the unknown-suffix policy, IDN output, terminal dots, refresh and
-activation, reproducibility, and security notes.
+activation, freshness and scheduling, reproducibility, and security notes.
+
+## Freshness
+
+`psl_status()` reports, entirely offline, the strongest claim the locally stored
+evidence supports about the active snapshot — whether it was confirmed current
+against its source, whether a check is merely due, or whether a check actually
+observed a newer list. Elapsed time alone is never reported as an update:
+“a check is due” and “upstream changed” are different statements, and `pslr`
+only makes the second one after a real check.
+
+``` r
+psl_status()
+#> <psl_status: never_checked>
+#>   Never checked against its source.
+#>   No successful check has confirmed these bytes against the source. Run
+#>   psl_refresh() to check.
+#>   snapshot:     active (bundled)
+#>   checksum:     sha256:00dda6fa8406...
+#>   source:       https://publicsuffix.org/list/public_suffix_list.dat
+#>   content date: 2026-09-05 14:17 UTC
+#>   retrieved:    2026-09-09 12:39 UTC
+```
+
+`psl_refresh()` is the only network path. It sends a conditional request when it
+can, honors the list’s no-more-than-daily download guidance, and returns one of
+four outcomes: `skipped_recently` (no request), `not_modified` (`304`, no body),
+`downloaded_unchanged`, or `updated`. Opt in to a weekly offline reminder with
+`psl_reminder(enable = TRUE)`; for automation, run `pslr::psl_refresh()` from
+cron or any scheduler you already have — `pslr` installs none and runs no
+background task.
 
 ## Reproducibility
 
@@ -135,9 +162,17 @@ auditable suffix handling. ✅ first-class · ◐ partial/limited · ❌ absent.
   every check.
 - **Offline by default, one hardened network path.** Every query works with zero
   network access; `psl_refresh()` is the *only* code that touches the network —
-  HTTPS-only, credential- and downgrade-rejecting, size-capped, atomically
-  committed. This is stricter than network-first designs and pairs with the
-  reproducibility story rather than fighting it.
+  HTTPS-only, credential- and downgrade-rejecting, size-capped, conditional when
+  it can be, published append-only. This is stricter than network-first designs
+  and pairs with the reproducibility story rather than fighting it.
+- **Freshness reported honestly.** `psl_status()` separates “a check is due”
+  from “a newer list was actually observed”, and never infers the second from
+  snapshot age. Surveyed libraries report a date or nothing at all.
+- **Snapshots can be diffed.** Because every retained download is an immutable,
+  checksummed artifact, `psl_diff()` reports what actually changed between two
+  snapshots — canonically, offline, keyed on each rule’s logical identity so a
+  wildcard/exception change or an ICANN/PRIVATE move reads as one change rather
+  than an unrelated removal and addition. No surveyed library offers this.
 - **Strict, policy-driven validation.** URLs, IPv6, dotted-decimal IPv4, and
   malformed labels are rejected; `invalid = "na"` / `"error"` lets you choose
   silent `NA` or a hard stop. Many libraries are deliberately lenient.
@@ -149,7 +184,7 @@ auditable suffix handling. ✅ first-class · ◐ partial/limited · ❌ absent.
 - **Session-global active list.** There is no per-call list switching yet; the
   active list is per-session state (`psl_use()` / `psl_refresh()`).
 - **Hostnames, not URLs.** URL-shaped input is rejected by design; parse the host
-  out first or use [`rurl`](https://bart-turczynski.github.io/rurl/).
+  out first or use [`rurl`](https://CRAN.R-project.org/package=rurl).
 - **No network-first auto-fetch.** Refreshing is always explicit — a deliberate
   choice for reproducibility, not a convenience feature.
 
@@ -169,8 +204,8 @@ Rscript -e 'lints <- lintr::lint_package(); if (length(lints)) { print(lints); q
 
 `R CMD check` runs the testthat and cucumber specs, so the behaviour specs are
 verified as part of the check. A non-CRAN performance benchmark and its release
-gate live in [`bench/benchmark.R`](https://github.com/bart-turczynski/pslr/blob/main/bench/benchmark.R); recorded reference
-results are in [`docs/benchmarks.md`](https://github.com/bart-turczynski/pslr/blob/main/docs/benchmarks.md).
+gate live in [`bench/benchmark.R`](https://gitlab.com/bart-turczynski/pslr/-/blob/main/bench/benchmark.R); recorded reference
+results are in [`docs/benchmarks.md`](https://gitlab.com/bart-turczynski/pslr/-/blob/main/docs/benchmarks.md).
 
 ### Project layout
 
@@ -186,19 +221,19 @@ results are in [`docs/benchmarks.md`](https://github.com/bart-turczynski/pslr/bl
 ## Acknowledgments
 
 These packages build on data, libraries, and prior work from many others.
-See [ACKNOWLEDGMENTS.md](https://github.com/bart-turczynski/pslr/blob/main/ACKNOWLEDGMENTS.md) for the full list of thanks.
+See [ACKNOWLEDGMENTS.md](https://gitlab.com/bart-turczynski/pslr/-/blob/main/ACKNOWLEDGMENTS.md) for the full list of thanks.
 
 ## Related packages
 
 `pslr` is part of a small ecosystem of R packages by the same author:
 
-- **[punycoder](https://bart-turczynski.github.io/punycoder/)** — the Punycode and IDNA codec that `pslr` uses for host canonicalization before PSL matching. Use it directly for raw Unicode ↔ ACE round-trips.
-- **[rurl](https://bart-turczynski.github.io/rurl/)** — full URL parsing, normalization, cleaning, and joining toolkit. Uses `pslr` as its PSL engine; reach for it when you need more than domain extraction.
+- **[punycoder](https://CRAN.R-project.org/package=punycoder)** — the Punycode and IDNA codec that `pslr` uses for host canonicalization before PSL matching. Use it directly for raw Unicode ↔ ACE round-trips.
+- **[rurl](https://CRAN.R-project.org/package=rurl)** — full URL parsing, normalization, cleaning, and joining toolkit. Uses `pslr` as its PSL engine; reach for it when you need more than domain extraction.
 
 ## Citation
 
 If you use `pslr` in your work, please cite it. Run `citation("pslr")` for the
-current citation, or see [`CITATION.cff`](https://github.com/bart-turczynski/pslr/blob/main/CITATION.cff).
+current citation, or see [`CITATION.cff`](https://gitlab.com/bart-turczynski/pslr/-/blob/main/CITATION.cff).
 
 Each release is archived on Zenodo. Cite the concept DOI
 [10.5281/zenodo.20973660](https://doi.org/10.5281/zenodo.20973660) to refer to
