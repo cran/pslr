@@ -51,6 +51,18 @@ psl_transport <- function() {
 # Headers
 # ---------------------------------------------------------------------------
 
+# Fields that hold an entity tag: the response's ETag and the request's
+# If-None-Match. RFC 9110 lets an entity tag carry obs-text (bytes 0x80-0xFF),
+# so these keep their exact bytes.
+psl_entity_tag_fields <- c("etag", "if-none-match")
+
+# Fields that hold an HTTP-date, which is ASCII by definition.
+psl_date_validator_fields <- c("last-modified", "if-modified-since")
+
+# Validator fields a response sends once. Repeated, neither value can be told
+# from the other, so the field is unusable.
+psl_singleton_validator_fields <- c("etag", "last-modified")
+
 psl_empty_headers <- function() {
   out <- character()
   names(out) <- character()
@@ -59,21 +71,45 @@ psl_empty_headers <- function() {
 
 # Normalize headers to a named character vector with lowercase field names.
 # Accepts the named list `curl::parse_headers_list()` returns as well as a
-# plain named character vector, so a test double can hand over either. Repeated
-# fields collapse into one comma-separated value, which is how HTTP defines a
-# repeated field anyway.
+# plain named character vector, so a test double can hand over either; a list
+# is flattened into one value per element first, so both shapes read the same.
+# Repeated fields collapse into one comma-separated value, which is how HTTP
+# defines a repeated field anyway. A repeated ETag or Last-Modified is the
+# exception: it names one value, so it is dropped as unusable (PSLR-tiugfvxh).
+#
+# A name or value that is not valid UTF-8 is reduced to ASCII first, so server
+# bytes reach no string function that would fail on them. An entity tag is
+# the exception: pslr stores it and sends it back byte for byte
+# (R/validator-policy.R), and an escaped one would never match on the server,
+# so it is marked as "bytes" -- no paste, regex or curl call then re-encodes
+# or chokes on it. A Last-Modified that is not ASCII is no HTTP-date, and is
+# dropped as unusable (PSLR-mlnfdltl, PSLR-tiugfvxh).
 psl_normalize_headers <- function(headers) {
   if (is.null(headers) || !length(headers)) {
     return(psl_empty_headers())
   }
   if (is.list(headers)) {
-    headers <- vapply(headers, \(v) toString(as.character(v)), character(1))
+    values <- as.character(unlist(headers, use.names = FALSE))
+    names(values) <- rep(names(headers), lengths(headers))
+    headers <- values
   }
   if (!is.character(headers) || is.null(names(headers))) {
     stop("Headers must be a named character vector.", call. = FALSE)
   }
-  fields <- tolower(trimws(names(headers)))
-  values <- trimws(unname(headers))
+  fields <- psl_ascii_lower(trimws(psl_escape_invalid_utf8(names(headers))))
+  values <- psl_trim_bytes(unname(headers))
+  singleton <- fields %in% psl_singleton_validator_fields
+  repeated <- singleton & fields %in% fields[duplicated(fields)]
+  garbled <- fields %in% psl_date_validator_fields & !psl_is_ascii(values)
+  keep <- !repeated & !garbled
+  fields <- fields[keep]
+  values <- values[keep]
+  if (!length(fields)) {
+    return(psl_empty_headers())
+  }
+  tag <- fields %in% psl_entity_tag_fields
+  Encoding(values[tag]) <- "bytes"
+  values[!tag] <- psl_escape_invalid_utf8(values[!tag])
   unique_fields <- unique(fields)
   out <- vapply(
     unique_fields,
@@ -84,10 +120,26 @@ psl_normalize_headers <- function(headers) {
   out
 }
 
+# `x` without leading or trailing whitespace, matched byte by byte so a value
+# that is not valid UTF-8 keeps every other byte as it was. A byte-wise
+# substitution drops the encoding mark, so it is put back: a UTF-8 Location
+# must stay UTF-8 in a session that is not.
+psl_trim_bytes <- function(x) {
+  out <- gsub("^[ \t\r\n]+|[ \t\r\n]+$", "", x, useBytes = TRUE)
+  Encoding(out) <- Encoding(x)
+  out
+}
+
+# Does each element of `x` hold only ASCII bytes?
+psl_is_ascii <- function(x) {
+  ascii <- vapply(x, \(v) all(charToRaw(v) < as.raw(0x80)), logical(1))
+  unname(ascii)
+}
+
 # One header value, or `NA` when the field is absent.
 psl_response_header <- function(response, name) {
   headers <- response$headers
-  name <- tolower(name)
+  name <- psl_ascii_lower(name)
   if (!length(headers) || !name %in% names(headers)) {
     return(NA_character_)
   }
@@ -97,7 +149,10 @@ psl_response_header <- function(response, name) {
 # A field name must be an HTTP token and a value must contain no CR, LF, NUL,
 # or other ASCII control character: a header pslr *sends* is assembled from
 # stored state, and an unchecked control character there is request splitting.
-# Values are also capped, matching the validator size rule.
+# Values are also capped, matching the validator size rule. The control check
+# is the validator rule itself (psl_has_control_bytes()), so a value that is
+# not valid UTF-8 -- an obs-text entity tag -- is read byte by byte, and one
+# that is valid UTF-8 is also refused a C1 control (PSLR-tiugfvxh).
 psl_check_request_headers <- function(headers) {
   if (!length(headers)) {
     return(invisible(NULL))
@@ -111,7 +166,7 @@ psl_check_request_headers <- function(headers) {
   if (!all(grepl("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$", names(headers)))) {
     stop("`headers` names must be HTTP tokens.", call. = FALSE)
   }
-  if (any(grepl("[[:cntrl:]]", headers))) {
+  if (any(vapply(headers, psl_has_control_bytes, logical(1)))) {
     stop("`headers` values must not contain control characters.", call. = FALSE)
   }
   if (any(nchar(headers, type = "bytes") > 8192L)) {
@@ -292,7 +347,7 @@ psl_response_class <- function(response) {
   "failure"
 }
 
-# `Retry-After`, honoured only where it is meaningful: a server asking a client
+# `Retry-After`, honored only where it is meaningful: a server asking a client
 # to back off answers `429` or `503`.
 psl_response_retry_after <- function(response) {
   if (!response$status %in% c(429L, 503L)) {
@@ -324,9 +379,31 @@ psl_require_response_status <- function(response, request_url = NA_character_) {
 # deliberately dropped rather than attached to the condition: it is the one
 # string in this layer that can quote server-supplied text, and refresh errors
 # must never carry transport traces. The token still tells timeout, DNS, TLS,
-# and connection failures apart.
-psl_curl_reason <- function(message) {
-  message <- tolower(message)
+# and connection failures apart. The message is reduced to ASCII first, with
+# every other byte written as `<xx>`: quoted server bytes need not be valid
+# UTF-8, and both the lowercasing and the matching fail on such input
+# (PSLR-ejksqarh).
+#
+# `class` is the condition's class. curl >= 6.0.0 names the libcurl error code
+# there (`curl_error_couldnt_resolve_host`), and a code with a token of its own
+# decides the reason outright. Otherwise the message decides, with the host
+# names it quotes taken out first: a host can come from a redirect target, and
+# "Could not resolve host: filesize.example" is a DNS failure, not a size limit
+# (PSLR-mlnfdltl).
+psl_curl_reason <- function(message, class = character()) {
+  codes <- c(
+    limit = "^curl_error_filesize_exceeded$",
+    timeout = "^curl_error_operation_timedout$",
+    dns = "^curl_error_couldnt_resolve_(host|proxy)$",
+    tls = "^curl_error_(ssl_|peer_failed_verification$|use_ssl_failed$)",
+    connect = "^curl_error_couldnt_connect$"
+  )
+  hit <- names(codes)[vapply(codes, \(re) any(grepl(re, class)), logical(1))]
+  if (length(hit)) {
+    return(hit[[1L]])
+  }
+  message <- iconv(message, to = "ASCII", sub = "byte")
+  message <- psl_curl_strip_hosts(psl_ascii_lower(message))
   patterns <- c(
     limit = "file ?size|maximum file size",
     timeout = "timed out|timeout|operation too slow",
@@ -336,6 +413,25 @@ psl_curl_reason <- function(message) {
   )
   hit <- names(patterns)[vapply(patterns, grepl, logical(1), x = message)]
   if (length(hit)) hit[[1L]] else "transport"
+}
+
+# A lowercased libcurl message without the host names it quotes: every
+# bracketed span (curl writes the host as `[host]`, after the strerror text in
+# curl 5.x and ahead of its `:` detail line from 6.0.0), every quoted span
+# (libcurl quotes hosts and URLs, as in "proxy syntax in 'http://...'"; an
+# apostrophe inside a word such as "Couldn't" opens none), and the bare token
+# right after "host:", "proxy:", "resolve host", "host name", "subject name",
+# "connect to" or "connection to". Parenthesized detail such as
+# "(Connection timed out)" or "(SSL_ERROR_SYSCALL)" stays: it names the reason.
+psl_curl_strip_hosts <- function(message) {
+  message <- gsub("\\[[^]]*\\]", "", message)
+  message <- gsub("(^|[^[:alnum:]])('[^']*'|\"[^\"]*\")", "\\1", message)
+  markers <- paste0(
+    "(host:|proxy:|resolve host|host name|subject name|connect to|",
+    "connection to)"
+  )
+  token <- "(\\([^)]*\\)|[^[:space:]]+)"
+  gsub(paste0(markers, "[[:space:]]+", token), "\\1", message)
 }
 
 # Build the libcurl handle for one request. No automatic retries are configured
@@ -391,7 +487,7 @@ psl_curl_transport <- function(request) {
 # transport one.
 psl_curl_failed <- function(cnd, request) {
   unlink(request$destfile)
-  reason <- psl_curl_reason(conditionMessage(cnd))
+  reason <- psl_curl_reason(conditionMessage(cnd), class(cnd))
   if (identical(reason, "limit")) {
     stop(psl_refresh_response_limit_error(
       NA_real_,
@@ -428,12 +524,31 @@ psl_curl_response <- function(fetched, handle, request) {
   }
   new_psl_transport_response(
     status = status,
-    headers = psl_normalize_headers(curl::parse_headers_list(fetched$headers)),
+    headers = psl_normalize_headers(psl_curl_headers(fetched$headers)),
     effective_url = fetched$url,
     body_path = if (has_body) request$destfile else NA_character_,
     bytes_downloaded = if (has_body) as.integer(size) else 0L,
     redirects = psl_curl_redirects(handle)
   )
+}
+
+# The response's header block as the named list curl::parse_headers_list()
+# returns, each value holding the bytes the server sent. That function matches
+# the whole block as one string, and under a UTF-8 ctype one header byte that
+# is not valid UTF-8 makes it return an empty list: ETag, Last-Modified and
+# Retry-After vanish with it. Under the C ctype every byte is a character of
+# its own, so a block holding any byte at or above 0x80 is parsed there,
+# header by header, and psl_normalize_headers() deals with the bytes of each
+# header on its own: a header that is valid UTF-8 is read exactly as sent. An
+# all-ASCII block, the usual case, is parsed without touching the session's
+# locale (PSLR-mlnfdltl).
+psl_curl_headers <- function(headers) {
+  if (is.raw(headers) && any(headers >= as.raw(0x80))) {
+    ctype <- Sys.getlocale("LC_CTYPE")
+    on.exit(Sys.setlocale("LC_CTYPE", ctype), add = TRUE)
+    Sys.setlocale("LC_CTYPE", "C")
+  }
+  curl::parse_headers_list(headers)
 }
 
 # Perform one request through the transport in force and validate what came

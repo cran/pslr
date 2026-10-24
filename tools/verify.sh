@@ -2,21 +2,24 @@
 #
 # The local verify gate.
 #
-# GitLab runner minutes are a paid resource, so the hosted pipeline assembles
-# only when someone asks for it by name — `CRAN_PREP=1` or `DEPLOY_PAGES=1` on a
-# manual run (see the `workflow:` rules in .gitlab-ci.yml). Nothing fires by
-# itself: not a push, not a merge request, not a tag, not a schedule. Everything
-# CI used to do on a schedule is done here instead, on the maintainer's machine,
-# for free. This script is therefore the single definition of "is the tree
-# healthy" — the pre-push hook, the AGENTS.md dev loop and the release checklist
-# all call it rather than restating the command.
+# The hosted pipeline runs on a push to `main` and on two weekly schedules (see
+# the `workflow:` rules in .gitlab-ci.yml); nothing hosted runs for a branch
+# push, a merge request or a tag. So for a branch this script is the single
+# definition of "is the tree healthy" — the pre-push hook, the AGENTS.md dev
+# loop and the release checklist all call it rather than restating the command.
 #
 # Usage:
-#   tools/verify.sh [standard|full|matrix|sanitize|cran]
+#   tools/verify.sh [tests|docs|standard|full|matrix|sanitize|cran]
 #   tools/verify.sh --staleness
 #
-#   standard  lint + the test suite.  The per-push gate; what the pre-push hook
-#             runs.  About two minutes, most of it the 2000-odd tests.
+#   tests     the test suite alone, exactly as `standard` runs it.  What
+#             scripts/verify-self-test.sh runs against a throwaway package.
+#   docs      the generated-docs drift check alone, exactly as `standard`
+#             runs it: man/ and NAMESPACE in the pushed commit
+#             ($PRE_COMMIT_TO_REF, else HEAD) against a fresh roxygen run.
+#   standard  lint + generated-docs drift + spelling + declared URLs + the
+#             test suite.  The per-push gate; what the pre-push hook runs.
+#             About two minutes, most of it the 2000-odd tests.
 #   full      standard + R CMD check --as-cran, NEWS/version consistency,
 #             README drift, coverage and both dependency audits.  Replaces the
 #             weekly CI schedules.  Records a timestamp in .verify-stamp.
@@ -145,15 +148,121 @@ run_lint() {
   ok "no lints"
 }
 
+# A stale .Rd is still valid .Rd, so neither lint, spelling nor R CMD check can
+# see it: the logo sweep left man/pslr-package.Rd stale and nothing here
+# noticed (SEOR-nwfmerhu). This regenerates man/ and NAMESPACE with roxygen and
+# fails, printing the diff, when they differ from what is committed. It runs
+# ahead of spelling, which reads man/ as it is.
+#
+# It checks the commit being pushed, in its OWN `git archive` export, never the
+# working tree: roxygen loads the package through pkgload, which compiles src/
+# in place and leaves .o files and a .so behind that a later rcmdcheck build of
+# the working tree would pick up. pre-commit exports the pushed commit to a
+# pre-push hook as PRE_COMMIT_TO_REF, so `git push origin other-branch` checks
+# other-branch rather than whatever is checked out; outside a push (or for a
+# push pre-commit hands no ref, such as a whole history down to its root
+# commit) it is HEAD. An uncommitted roxygen edit is therefore not seen until
+# it is committed.
+#
+# The export lives in a subshell with its own EXIT trap, so it is removed on
+# every way out: a pass, drift, a failed export, a roxygen error, Ctrl-C. The
+# INT/TERM/HUP traps turn a signal into an ordinary exit, which is what runs
+# the EXIT trap. Being a subshell, it leaves this script's own traps alone.
+# `set -e` does not apply inside a subshell whose status is tested, so each
+# step checks its own status.
+run_docs_drift() {
+  local ref="${PRE_COMMIT_TO_REF:-HEAD}" status=0
+  step "generated docs in sync at ${ref} (scripts/check-docs-drift.R)"
+  need_cmd git
+  (
+    if ! docsdir="$(mktemp -d "${TMPDIR:-/tmp}/pslr-docs-drift.XXXXXX")"; then
+      fail "could not create a temporary directory for the docs export"
+      exit 3
+    fi
+    trap 'rm -rf "$docsdir"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    if ! git archive "$ref" | tar -x -C "$docsdir"; then
+      fail "could not export ${ref} with git archive"
+      exit 3
+    fi
+    Rscript scripts/check-docs-drift.R "$docsdir"
+  ) || status=$?
+  if [ "$status" -eq 3 ] || [ "$status" -ge 128 ]; then
+    return "$status"
+  elif [ "$status" -ne 0 ]; then
+    fail "the generated docs at ${ref} are out of date (or the check could not run; see the output above) — if they are stale, run devtools::document() and commit the result"
+    return 1
+  fi
+  ok "man/, NAMESPACE and DESCRIPTION match the roxygen comments in R/"
+}
+
+# `R CMD check` skips its DESCRIPTION spelling check on a machine without an
+# English aspell or hunspell dictionary, which is this one, so a typo there
+# first surfaced as a win-builder NOTE (SEOR-mtbzfroz). spelling bundles its own
+# dictionaries and also covers man/, vignettes, README and NEWS.md. A genuine
+# term goes into inst/WORDLIST; a typo gets fixed at its source.
+run_spelling() {
+  step "spelling (spelling::spell_check_package)"
+  Rscript -e 'bad <- spelling::spell_check_package(); if (nrow(bad)) { print(bad); quit(status = 1) }'
+  ok "no misspelled words"
+}
+
+# Fetches every URL the package declares and fails on a dead one, which
+# `R CMD check --as-cran` reports only as a NOTE. A URL that could not be
+# reached at all only warns, so a network blip never rejects a push. The
+# fleet's shape of this check, ported from sitemapr (SEOR-twxjxogh).
+run_urls() {
+  step "declared URLs resolve (tools/check-urls.R)"
+  Rscript tools/check-urls.R
+  ok "no broken URLs"
+}
+
 run_tests() {
   step "tests (testthat)"
-  # NOT_CRAN is deliberately unset: the suite must stay offline here, exactly as
-  # it does inside `R CMD check`. The audit tiers set it for their own filters.
-  Rscript -e 'testthat::test_local(reporter = "check", stop_on_failure = TRUE)'
+  # test_local() sets NOT_CRAN=true itself (testthat 3.3.2, measured
+  # 2026-09-24), so skip_on_cran() does not fire here and leaving NOT_CRAN
+  # unset in the shell changes nothing. The two network dependency audits,
+  # test-security.R (OSS Index) and test-osv.R (OSV), are therefore excluded by
+  # name: with credentials in ~/.Renviron they otherwise ran live on every push
+  # and blocked a merge on 2026-09-09. run_osv and run_security run them
+  # deliberately in the `full` and `cran` tiers (SEOR-fftbjnpl).
+  #
+  # The stage fails closed on its own. stop_on_failure makes testthat abort on
+  # a failure, but the stage does not rest on that alone: it keeps the results
+  # test_local() returns and exits 1 itself unless at least one test ran and
+  # none failed or errored (skips are fine). A full-disk run was reported to
+  # print `[ FAIL 7 ... ]` and still pass; that did not reproduce
+  # (PSLR-vacblucj), and with this check it cannot happen whatever the cause.
+  # testthat-problems.rds plays no part: the gate never reads it, and testthat
+  # writes it only when a test has already failed.
+  # scripts/verify-self-test.sh pins this check with stop_on_failure switched
+  # off, and runs on every push.
+  Rscript -e '
+    res <- testthat::test_local(
+      reporter = "check", stop_on_failure = TRUE,
+      filter = "^(security|osv)$", invert = TRUE
+    )
+    if (!inherits(res, "testthat_results")) {
+      message("verify: the test stage failed closed: no testthat results")
+      quit(status = 1)
+    }
+    df <- as.data.frame(res)
+    n_failed <- sum(df$failed)
+    n_errored <- sum(df$error)
+    if (nrow(df) == 0L || n_failed > 0L || n_errored > 0L) {
+      message(sprintf(
+        "verify: the test stage failed closed: %d test(s) ran, %d failed expectation(s), %d errored",
+        nrow(df), n_failed, n_errored
+      ))
+      quit(status = 1)
+    }
+  '
   ok "tests passed"
 }
 
-# rcmdcheck summarises whatever 00check.log holds, and a check that aborted
+# rcmdcheck summarizes whatever 00check.log holds, and a check that aborted
 # early leaves a log with no findings, which reads as a clean pass. Insist the
 # log shows a run that reached the end.
 #
@@ -166,6 +275,7 @@ run_tests() {
 # tier that gates a submission, and from the one form of the check whose
 # network dependency makes an early abort likely.
 check_ran_to_completion='
+  if (!identical(as.integer(chk[["status"]]), 0L)) stop("R CMD check exited with status ", chk[["status"]], "; the run did not complete.", call. = FALSE)
   log <- readLines(file.path(chk[["checkdir"]], "00check.log"), warn = FALSE)
   if (any(grepl("Execution halted", log, fixed = TRUE))) {
     stop("R CMD check aborted: Execution halted in 00check.log")
@@ -344,7 +454,12 @@ run_security() {
     soft_warnings+=("OSS Index audit skipped: no token")
     return 0
   fi
-  NOT_CRAN=true Rscript -e 'testthat::test_local(filter = "security", stop_on_failure = TRUE)'
+  # OSSINDEX_AUDIT_REQUIRED turns the test's in-R preconditions (oysteR
+  # missing, no network, nothing resolved) from skips into failures. This tier
+  # replaced the weekly CI schedules, so it is the audit that actually recurs,
+  # and a skip here would be the same vacuous green the CI job guards against.
+  # The missing-token case is handled above, softly in `full`, before R starts.
+  NOT_CRAN=true OSSINDEX_AUDIT_REQUIRED=true Rscript -e 'testthat::test_local(filter = "security", stop_on_failure = TRUE)'
   ok "no OSS Index advisories"
 }
 
@@ -406,7 +521,7 @@ run_matrix() {
         Rscript -e "if (!requireNamespace(\"pak\", quietly = TRUE)) install.packages(\"pak\")"
         Rscript -e "pak::local_install_deps(dependencies = TRUE)"
         Rscript -e "pak::pak(\"rcmdcheck\")"
-        Rscript -e "rcmdcheck::rcmdcheck(args = c(\"--no-manual\", \"--as-cran\"), error_on = \"warning\")"
+        Rscript -e "chk <- rcmdcheck::rcmdcheck(args = c(\"--no-manual\", \"--as-cran\"), error_on = \"warning\"); if (!identical(as.integer(chk[[\"status\"]]), 0L)) stop(\"R CMD check exited with status \", chk[[\"status\"]], \"; the run did not complete.\", call. = FALSE)"
       '; then
       ok "R ${ver} passed"
     else
@@ -462,7 +577,7 @@ run_sanitize() {
 
   step "ASAN + UBSAN on R ${sanitize_version} (docker)"
   # -fno-sanitize-recover=all makes UBSAN abort rather than print and continue;
-  # without it undefined behaviour is a line of stderr the exit status ignores.
+  # without it undefined behavior is a line of stderr the exit status ignores.
   if docker run --rm \
     -v "$repo_root:/pkg:ro" \
     -v "pslr-rlib-asan:/rlib" \
@@ -533,7 +648,7 @@ run_sanitize() {
 # Tiers
 # ---------------------------------------------------------------------------
 
-summarise() {
+summarize() {
   if [ "${#soft_warnings[@]}" -gt 0 ]; then
     printf '\n%s%d warning(s):%s\n' "$c_yellow" "${#soft_warnings[@]}" "$c_reset"
     printf '  - %s\n' "${soft_warnings[@]}"
@@ -548,11 +663,26 @@ case "$tier" in
     exit 0
     ;;
 
+  tests)
+    need_cmd Rscript
+    run_tests
+    printf '\n%stests verify passed%s\n' "$c_green" "$c_reset"
+    ;;
+
+  docs)
+    need_cmd Rscript
+    run_docs_drift
+    printf '\n%sdocs verify passed%s\n' "$c_green" "$c_reset"
+    ;;
+
   standard)
     need_cmd Rscript
     run_lint
+    run_docs_drift
+    run_spelling
+    run_urls
     run_tests
-    summarise
+    summarize
     printf '\n%sstandard verify passed%s\n' "$c_green" "$c_reset"
     # Deliberately does not touch .verify-stamp: only the full tier clears the
     # staleness nudge, or pushing often would silence a check that never ran.
@@ -562,6 +692,9 @@ case "$tier" in
   full)
     check_toolchain
     run_lint
+    run_docs_drift
+    run_spelling
+    run_urls
     run_tests
     run_check
     run_news_version
@@ -570,7 +703,7 @@ case "$tier" in
     run_osv
     run_security
     run_psl_upstream
-    summarise
+    summarize
     write_stamp
     printf '\n%sfull verify passed%s\n' "$c_green" "$c_reset"
     ;;
@@ -589,6 +722,9 @@ case "$tier" in
     check_toolchain
     require_ossindex_credentials
     run_lint
+    run_docs_drift
+    run_spelling
+    run_urls
     run_tests
     # CI disables the remote incoming checks because the rocker image points
     # `repos` at a binary mirror with no src/contrib, so the fetch 404s and
@@ -606,7 +742,7 @@ case "$tier" in
     # Finding a hit from their report rather than from this run is the
     # expensive ordering, so the tier pays for it here.
     run_sanitize
-    summarise
+    summarize
     write_stamp
     printf '\n%scran tier passed — safe to submit%s\n' "$c_green" "$c_reset"
     ;;

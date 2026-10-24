@@ -54,13 +54,37 @@ psl_checksum <- function(path, algorithm) {
   }
 }
 
-# Verify a file against a recorded, algorithm-prefixed checksum. Recomputes the
-# SAME algorithm named by the prefix and compares, so a match/mismatch reflects
-# genuine content -- a legacy MD5-recorded cache verifies against MD5, while
-# every newly recorded identity verifies against SHA-256.
+# Check a file against a recorded, algorithm-prefixed checksum: `"ok"`,
+# `"checksum_mismatch"`, or `"checksum_unreadable"` when the recorded value is
+# not one pslr can verify, so nothing was hashed or compared (PSLR-izeypfus).
+# Recomputes the SAME algorithm named by the prefix, so a match/mismatch
+# reflects genuine content -- a legacy MD5-recorded cache verifies against MD5,
+# while every newly recorded identity verifies against SHA-256. The recorded
+# value is read once, with psl_parse_checksum(), the one prefix parser, so a
+# mixed-case spelling verifies against its canonical form (PSLR-nffupurr).
+psl_checksum_fault <- function(path, recorded) {
+  parsed <- psl_parse_checksum(recorded)
+  if (is.null(parsed)) {
+    return("checksum_unreadable")
+  }
+  actual <- psl_checksum(path, parsed$algorithm)
+  if (identical(actual, paste0(parsed$algorithm, ":", parsed$hex))) {
+    "ok"
+  } else {
+    "checksum_mismatch"
+  }
+}
+
+# Do these bytes match a checksum the caller already knows pslr can verify (a
+# canonical identity, or one checked by psl_valid_sha256_ref())? An unreadable
+# value is a caller bug, and errors rather than reading as a mismatch; a
+# recorded value of unknown shape goes through psl_checksum_fault() instead.
 psl_verify_checksum <- function(path, expected) {
-  algorithm <- sub(":.*$", "", expected)
-  identical(psl_checksum(path, algorithm), expected)
+  fault <- psl_checksum_fault(path, expected)
+  if (identical(fault, "checksum_unreadable")) {
+    stop("`expected` is not a checksum pslr can verify.", call. = FALSE)
+  }
+  identical(fault, "ok")
 }
 
 # Validate, parse, and index a PSL source file under the runtime normalizer.
@@ -104,7 +128,7 @@ psl_cache_meta <- function(dat, current) {
     path = dat,
     retrieved_at = current$meta$retrieved_at,
     size = current$meta$size,
-    checksum = current$meta$checksum
+    checksum = psl_canonical_checksum(current$meta$checksum)
   )
 }
 
@@ -533,11 +557,16 @@ psl_legacy_cache_snapshot <- function() {
       call. = FALSE
     )
   }
-  if (!psl_verify_checksum(dat, current$meta$checksum)) {
-    stop(
-      "PSL cache is corrupt: checksum mismatch. ",
-      "Run psl_refresh(force = TRUE).",
-      call. = FALSE
+  fault <- psl_checksum_fault(dat, current$meta$checksum)
+  if (!identical(fault, "ok")) {
+    psl_cache_corrupt(
+      "error",
+      switch(
+        fault,
+        checksum_unreadable = psl_checksum_unreadable,
+        checksum_mismatch = "checksum mismatch",
+        fault
+      )
     )
   }
   psl_load_cached_snapshot(dat, current)

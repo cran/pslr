@@ -19,7 +19,7 @@
 #     bytes pslr holds are the bytes the origin means. TLS, the SHA-256
 #     identity of the stored snapshot, and full PSL validation all remain
 #     required regardless of what a validator says. A `304` is therefore only
-#     ever a licence to keep using bytes that independently verify.
+#     ever a license to keep using bytes that independently verify.
 #
 #   * COURTESY. How long to wait before the next ordinary source check. The
 #     official PSL asks clients not to download more than once a day, so
@@ -46,7 +46,7 @@ psl_max_validator_bytes <- 8192L
 # download a day.
 psl_courtesy_floor_seconds <- 86400L
 
-# Ceiling on the server-declared lifetime pslr will honour: 30 days. Anything
+# Ceiling on the server-declared lifetime pslr will honor: 30 days. Anything
 # longer is treated as 30 days, so a malformed or hostile `max-age` cannot park
 # `next_check_at` in the far future.
 psl_courtesy_cap_seconds <- 2592000L
@@ -55,11 +55,12 @@ psl_courtesy_cap_seconds <- 2592000L
 # Validator sanitization
 # ---------------------------------------------------------------------------
 
-# Does `value` contain a byte no HTTP field value may carry? The test is done
-# on raw bytes rather than with a character class, so it is independent of the
-# session locale and of any multi-byte encoding: every ASCII control byte
-# (including CR, LF, NUL, and DEL) is rejected, and bytes at or above 0x80 are
-# left alone -- they are non-ASCII text, not control characters.
+# Does `value` contain a control character no HTTP field value may carry? The
+# test reads code points rather than a locale's character class, so it is the
+# same in every session: every ASCII control byte (including CR, LF, NUL, and
+# DEL) is rejected, and so is a C1 control (U+0080-U+009F) in a value that is
+# valid UTF-8. In a value that is not, bytes at or above 0x80 are left alone:
+# they are obs-text, which RFC 9110 allows in an entity tag (PSLR-tiugfvxh).
 #
 # NUL cannot appear in an R character string at all (R refuses to build one),
 # so in practice a NUL is rejected earlier, by whatever tried to construct the
@@ -67,7 +68,10 @@ psl_courtesy_cap_seconds <- 2592000L
 # come off the wire and out of files.
 psl_has_control_bytes <- function(value) {
   bytes <- as.integer(charToRaw(value))
-  any(bytes < 32L | bytes == 127L)
+  if (any(bytes < 32L | bytes == 127L)) {
+    return(TRUE)
+  }
+  validUTF8(value) && any(utf8ToInt(value) %in% 128:159)
 }
 
 # Is `value` a validator pslr may store and send? Applied in BOTH directions:
@@ -129,7 +133,9 @@ psl_validator_request <- function(etag, last_modified) {
 # on any response, including a `304`, so a usable value in the response wins;
 # an absent or unusable one leaves the stored value untouched rather than
 # clearing it, because a single malformed header should not cost the next
-# request its conditional.
+# request its conditional. Whether a stored value may stand at all -- it must
+# name the body pslr now holds -- is the caller's call: it passes `NA` when
+# it may not.
 psl_validator_update <- function(etag, last_modified, headers) {
   headers <- psl_normalize_headers(headers)
   list(
@@ -185,7 +191,7 @@ psl_check_not_modified <- function(
 
 # A non-negative integer number of seconds, or `NA` when the value is absent,
 # negative, fractional, or otherwise not a delta-seconds integer. Only the
-# integer form is honoured, which keeps parsing exact and free of any locale
+# integer form is honored, which keeps parsing exact and free of any locale
 # dependency (no month or weekday names are ever involved).
 psl_delta_seconds <- function(value) {
   if (!is.character(value) || length(value) != 1L || is.na(value)) {

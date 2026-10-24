@@ -5,19 +5,25 @@
 
 <!-- CI (the `readme` job in .gitlab-ci.yml) fails if README.md is out of sync with README.Rmd. -->
 
-# pslr
+# pslr <img src="man/figures/logo.png" align="right" height="139" alt="hex logo, white on black" />
 
 <!-- badges: start -->
 
 [![CRAN status](https://www.r-pkg.org/badges/version/pslr)](https://CRAN.R-project.org/package=pslr)
 [![CRAN downloads](https://cranlogs.r-pkg.org/badges/pslr)](https://CRAN.R-project.org/package=pslr)
-[![Documentation](https://img.shields.io/badge/docs-pkgdown-1f75cb?logo=gitlab&logoColor=white)](https://bart-turczynski.gitlab.io/pslr/)
+[![CRAN checks](https://badges.cranchecks.info/worst/pslr.svg)](https://cran.r-project.org/web/checks/check_results_pslr.html)
+[![r-universe](https://bart-turczynski.r-universe.dev/pslr/badges/version)](https://bart-turczynski.r-universe.dev/pslr)
+[![Pipeline](https://gitlab.com/bart-turczynski/pslr/badges/main/pipeline.svg)](https://gitlab.com/bart-turczynski/pslr/-/pipelines)
+[![Coverage](https://gitlab.com/bart-turczynski/pslr/badges/main/coverage.svg)](https://gitlab.com/bart-turczynski/pslr/-/pipelines)
+[![Docs](https://img.shields.io/website?url=https%3A%2F%2Fbart-turczynski.gitlab.io%2Fpslr%2F&label=docs&logo=gitlab&logoColor=white&up_message=pkgdown&up_color=1f75cb)](https://bart-turczynski.gitlab.io/pslr/)
 [![Lifecycle: stable](https://img.shields.io/badge/lifecycle-stable-brightgreen.svg)](https://lifecycle.r-lib.org/articles/stages.html#stable)
+[![Project Status: Active](https://www.repostatus.org/badges/latest/active.svg)](https://www.repostatus.org/#active)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20973660.svg)](https://doi.org/10.5281/zenodo.20973660)
 [![Zenodo](https://img.shields.io/badge/Zenodo-all_software-1682D4?logo=zenodo&logoColor=white)](https://zenodo.org/search?q=metadata.creators.person_or_org.identifiers.identifier:0000-0002-8788-7980)
-[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr.svg?type=shield&issueType=license)](https://app.fossa.com/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr?ref=badge_shield&issueType=license)
-[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr.svg?type=shield&issueType=security)](https://app.fossa.com/projects/git%2Bgithub.com%2Fbart-turczynski%2Fpslr?ref=badge_shield&issueType=security)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13430/badge)](https://www.bestpractices.dev/projects/13430)
+[![License](https://img.shields.io/gitlab/license/bart-turczynski%2Fpslr)](https://gitlab.com/bart-turczynski/pslr/-/blob/main/LICENSE.md)
+[![Dependencies](https://tinyverse.netlify.app/badge/pslr)](https://CRAN.R-project.org/package=pslr)
+[![Last commit](https://img.shields.io/gitlab/last-commit/bart-turczynski%2Fpslr)](https://gitlab.com/bart-turczynski/pslr/-/commits/main)
 <!-- badges: end -->
 
 A focused, spec-complete implementation of the
@@ -41,11 +47,13 @@ Install the released version from CRAN:
 install.packages("pslr")
 ```
 
-Or the development version from GitLab:
+Or the development version from r-universe:
 
 ``` r
-# install.packages("pak")
-pak::pak("gitlab::bart-turczynski/pslr")
+install.packages(
+  "pslr",
+  repos = c("https://bart-turczynski.r-universe.dev", "https://cloud.r-project.org")
+)
 ```
 
 `pslr` depends on [`punycoder`](https://cran.r-project.org/package=punycoder),
@@ -107,7 +115,7 @@ psl_status()
 #>   checksum:     sha256:00dda6fa8406...
 #>   source:       https://publicsuffix.org/list/public_suffix_list.dat
 #>   content date: 2026-09-05 14:17 UTC
-#>   retrieved:    2026-09-09 12:39 UTC
+#>   retrieved:    2026-10-05 08:46 UTC
 ```
 
 `psl_refresh()` is the only network path. It sends a conditional request when it
@@ -127,96 +135,12 @@ normalization identifiers; record it alongside reproducibility-sensitive output.
 ## How pslr compares to other PSL libraries
 
 The [Public Suffix List website](https://publicsuffix.org/learn/) catalogs
-implementations in C, C#, C++, Go, Haskell, Java, JavaScript, Perl, PHP, Python,
-Ruby, Rust, Swift, and more — but no R. `pslr` fills that gap, and it is built
-to be a *reproducibility- and correctness-first* engine rather than a quick
-suffix splitter.
-
-The table compares `pslr` with a representative set of the most established
-libraries from that catalog, across the dimensions that matter for correct,
-auditable suffix handling. ✅ first-class · ◐ partial/limited · ❌ absent.
-
-| Library (language) | Full algorithm (`*`/`!`) | ICANN / PRIVATE / both | IDN + Punycode | Offline default + explicit refresh | Queryable provenance | Compiled core | Strict input validation | Unlisted-TLD policy configurable |
-|----|:--:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
-| **pslr (R)** | ✅ | ✅ 3-way | ✅ in & out | ✅ bundled; validated HTTPS-only `psl_refresh()` | ✅ list **and** normalization identity | ✅ `cpp11` | ✅ rejects URLs, IPv4, IPv6 | ✅ `unknown=` |
-| libpsl (C) | ✅ | ✅ 3-way | ✅ | ✅ bundled; OS-package update | ◐ sha1 + mtime | ✅ | ◐ | ✅ |
-| x/net/publicsuffix (Go) | ✅ | ◐ `icann` flag | ❌ ASCII only | ✅ embedded; bump module | ◐ date constant | ✅ | ◐ | ❌ |
-| publicsuffix-go (Go) | ✅ | ◐ toggle private | ✅ | ✅ embedded | ❌ | ❌ | ◐ | ✅ |
-| psl crate (Rust) | ✅ | ◐ per-suffix type | ✅ | ✅ compiled-in | ◐ dated releases | ✅ | ❌ | ◐ |
-| tldextract (Python) | ✅ | ◐ private on/off | ✅ | ⚠ network-first; offline opt-in | ❌ | ❌ | ◐ | ❌ |
-| publicsuffixlist (Python) | ✅ | ◐ exclude private | ✅ | ✅ bundled + updater | ◐ date in version | ❌ | ❌ | ❌ |
-| public_suffix (Ruby) | ✅ | ◐ `ignore_private` | ❌ caller pre-encodes | ✅ bundled | ❌ | ❌ | ◐ | ✅ |
-| php-domain-parser (PHP) | ✅ | ✅ 3-way | ✅ | ⚠ not bundled; PSR-16 cache | ◐ `isKnown` flags | ❌ | ◐ | ◐ |
-| tldts (JS/TS) | ✅ | ◐ `allowPrivateDomains` | ✅ | ✅ embedded; npm bump | ◐ submodule pin | ◐ optional WASM | ✅ | ◐ |
-| Guava `InternetDomainName` (Java) | ◐ | ✅ registry vs public | ✅ | ◐ in-jar; bump Guava | ❌ | ❌ | ◐ | ❌ |
-
-### What `pslr` does differently
-
-- **Provenance is best-in-class.** `psl_version()` records the list identity
-  (source, commit, date, SHA-256) *and* the normalization identity (normalizer
-  package + version, profile, Unicode version). A PSL answer depends on both
-  *which list* answered and *how the host was normalized* — `pslr` is the only
-  surveyed library that surfaces both, so a result is genuinely reproducible.
-- **Conformance is verified.** The package ships the official upstream
-  `tests.txt` vectors, pinned in lockstep with the bundled snapshot and run on
-  every check.
-- **Offline by default, one hardened network path.** Every query works with zero
-  network access; `psl_refresh()` is the *only* code that touches the network —
-  HTTPS-only, credential- and downgrade-rejecting, size-capped, conditional when
-  it can be, published append-only. This is stricter than network-first designs
-  and pairs with the reproducibility story rather than fighting it.
-- **Freshness reported honestly.** `psl_status()` separates “a check is due”
-  from “a newer list was actually observed”, and never infers the second from
-  snapshot age. Surveyed libraries report a date or nothing at all.
-- **Snapshots can be diffed.** Because every retained download is an immutable,
-  checksummed artifact, `psl_diff()` reports what actually changed between two
-  snapshots — canonically, offline, keyed on each rule’s logical identity so a
-  wildcard/exception change or an ICANN/PRIVATE move reads as one change rather
-  than an unrelated removal and addition. No surveyed library offers this.
-- **Strict, policy-driven validation.** URLs, IPv6, dotted-decimal IPv4, and
-  malformed labels are rejected; `invalid = "na"` / `"error"` lets you choose
-  silent `NA` or a hard stop. Many libraries are deliberately lenient.
-- **Vectorized, `NA`-safe, name-preserving.** Every function operates on a whole
-  character vector — the idiomatic shape for data work in R.
-
-### Trade-offs
-
-- **Session-global active list.** There is no per-call list switching yet; the
-  active list is per-session state (`psl_use()` / `psl_refresh()`).
-- **Hostnames, not URLs.** URL-shaped input is rejected by design; parse the host
-  out first or use [`rurl`](https://CRAN.R-project.org/package=rurl).
-- **No network-first auto-fetch.** Refreshing is always explicit — a deliberate
-  choice for reproducibility, not a convenience feature.
-
-## Development
-
-Install dependencies plus the dev tooling used by the checks:
-
-``` sh
-Rscript -e 'pak::local_install_deps(dependencies = TRUE)'
-```
-
-Run the same verification CI runs (lint + `R CMD check --as-cran`):
-
-``` sh
-Rscript -e 'lints <- lintr::lint_package(); if (length(lints)) { print(lints); quit(status = 1) }' && Rscript -e 'rcmdcheck::rcmdcheck(args = "--as-cran", error_on = "warning")'
-```
-
-`R CMD check` runs the testthat and cucumber specs, so the behaviour specs are
-verified as part of the check. A non-CRAN performance benchmark and its release
-gate live in [`bench/benchmark.R`](https://gitlab.com/bart-turczynski/pslr/-/blob/main/bench/benchmark.R); recorded reference
-results are in [`docs/benchmarks.md`](https://gitlab.com/bart-turczynski/pslr/-/blob/main/docs/benchmarks.md).
-
-### Project layout
-
-- `R/` — package source (edit roxygen comments here, not `man/` or `NAMESPACE`).
-- `src/` — the `cpp11` matcher core.
-- `man/` — generated help pages (`devtools::document()`).
-- `tests/testthat/` — testthat tests and cucumber feature specs.
-- `vignettes/` — long-form documentation.
-- `data-raw/` — the deterministic snapshot regeneration pipeline.
-- `docs/` — durable project context: `PRD.md` (normative spec), `architecture.md`
-  (how the code is built), `decisions.md` (design-decision log), `benchmarks.md`.
+implementations in a dozen languages but none in R. `pslr` fills that gap as a
+reproducibility- and correctness-first engine: it records which list answered
+and how hosts were normalized, runs the official upstream test vectors on every
+check, works offline by default, and can diff two snapshots.
+`vignette("comparison", package = "pslr")` sets it against ten established
+libraries, from libpsl to tldts, and lists its trade-offs.
 
 ## Acknowledgments
 

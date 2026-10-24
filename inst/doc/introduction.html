@@ -484,7 +484,7 @@ which rule prevailed, useful for auditing.</p>
 <span id="cb10-12"><a href="#cb10-12" tabindex="-1"></a><span class="co">#&gt; 1                  ck</span></span>
 <span id="cb10-13"><a href="#cb10-13" tabindex="-1"></a><span class="co">#&gt; 2           b.kobe.jp</span></span>
 <span id="cb10-14"><a href="#cb10-14" tabindex="-1"></a><span class="co">#&gt; 3           madeuptld</span></span></code></pre></div>
-<p>All query functions are vectorised, length- and name-preserving, and
+<p>All query functions are vectorized, length- and name-preserving, and
 NA-safe. Invalid input (URLs, IPv6, empty labels, dotted-decimal IPv4
 literals, …) is <code>NA</code> by default; pass
 <code>invalid = &quot;error&quot;</code> to abort on the first invalid
@@ -529,7 +529,7 @@ evidence supports:</p>
 <span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a><span class="co">#&gt;   checksum:     sha256:00dda6fa8406...</span></span>
 <span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a><span class="co">#&gt;   source:       https://publicsuffix.org/list/public_suffix_list.dat</span></span>
 <span id="cb12-9"><a href="#cb12-9" tabindex="-1"></a><span class="co">#&gt;   content date: 2026-09-05 14:17 UTC</span></span>
-<span id="cb12-10"><a href="#cb12-10" tabindex="-1"></a><span class="co">#&gt;   retrieved:    2026-09-09 12:39 UTC</span></span>
+<span id="cb12-10"><a href="#cb12-10" tabindex="-1"></a><span class="co">#&gt;   retrieved:    2026-10-05 08:46 UTC</span></span>
 <span id="cb12-11"><a href="#cb12-11" tabindex="-1"></a><span class="fu">psl_status</span>(<span class="st">&quot;bundled&quot;</span>)<span class="sc">$</span>state <span class="co"># the snapshot installed with the package</span></span>
 <span id="cb12-12"><a href="#cb12-12" tabindex="-1"></a><span class="co">#&gt; [1] &quot;never_checked&quot;</span></span></code></pre></div>
 <p>Its <code>state</code>, in precedence order:</p>
@@ -868,13 +868,13 @@ this row alongside reproducibility-sensitive output.</p>
 <span id="cb23-4"><a href="#cb23-4" tabindex="-1"></a><span class="co">#&gt;                                                                                                                   url</span></span>
 <span id="cb23-5"><a href="#cb23-5" tabindex="-1"></a><span class="co">#&gt; 1 https://raw.githubusercontent.com/publicsuffix/list/46ae48ceff01716409d78d38c2bbb36489cce68e/public_suffix_list.dat</span></span>
 <span id="cb23-6"><a href="#cb23-6" tabindex="-1"></a><span class="co">#&gt;   path            retrieved_at            list_date</span></span>
-<span id="cb23-7"><a href="#cb23-7" tabindex="-1"></a><span class="co">#&gt; 1 &lt;NA&gt; 2026-09-09 12:39:06 UTC 2026-09-05T14:17:12Z</span></span>
+<span id="cb23-7"><a href="#cb23-7" tabindex="-1"></a><span class="co">#&gt; 1 &lt;NA&gt; 2026-10-05 08:46:39 UTC 2026-09-05T14:17:12Z</span></span>
 <span id="cb23-8"><a href="#cb23-8" tabindex="-1"></a><span class="co">#&gt;                                     commit   size</span></span>
 <span id="cb23-9"><a href="#cb23-9" tabindex="-1"></a><span class="co">#&gt; 1 46ae48ceff01716409d78d38c2bbb36489cce68e 335611</span></span>
 <span id="cb23-10"><a href="#cb23-10" tabindex="-1"></a><span class="co">#&gt;                                                                  checksum</span></span>
 <span id="cb23-11"><a href="#cb23-11" tabindex="-1"></a><span class="co">#&gt; 1 sha256:00dda6fa84060cca59415b5ba30bbe9d6700deb78d177f59fc83673531e30099</span></span>
 <span id="cb23-12"><a href="#cb23-12" tabindex="-1"></a><span class="co">#&gt;   normalizer normalizer_version         normalization_profile unicode_version</span></span>
-<span id="cb23-13"><a href="#cb23-13" tabindex="-1"></a><span class="co">#&gt; 1  punycoder         1.2.1.9000 uts46-nontransitional-std3-v2          17.0.0</span></span></code></pre></div>
+<span id="cb23-13"><a href="#cb23-13" tabindex="-1"></a><span class="co">#&gt; 1  punycoder              1.3.0 uts46-nontransitional-std3-v2          17.0.0</span></span></code></pre></div>
 <p><code>psl_rules()</code> exposes the active rule table itself:</p>
 <div class="sourceCode" id="cb24"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb24-1"><a href="#cb24-1" tabindex="-1"></a><span class="fu">nrow</span>(<span class="fu">psl_rules</span>(<span class="st">&quot;icann&quot;</span>))</span>
 <span id="cb24-2"><a href="#cb24-2" tabindex="-1"></a><span class="co">#&gt; [1] 6950</span></span>

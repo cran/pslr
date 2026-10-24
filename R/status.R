@@ -101,6 +101,18 @@ psl_status_integrity_message <- function(integrity) {
   )
 }
 
+psl_status_legacy_checksum_message <- function() {
+  sprintf(
+    paste0(
+      "The legacy cache in %s cannot be trusted because %s. ",
+      "Run psl_refresh(force = TRUE) to publish a fresh snapshot; the legacy ",
+      "files can then be removed by hand."
+    ),
+    psl_cache_dir(),
+    psl_checksum_unreadable
+  )
+}
+
 psl_status_ambiguous_message <- function() {
   paste(
     "More than one source records these exact bytes, so no single source",
@@ -170,7 +182,7 @@ psl_status_inspect_bundled <- function() {
   )
 }
 
-# The default engine's snapshot. Reading it lazily initialises the bundled
+# The default engine's snapshot. Reading it lazily initializes the bundled
 # engine in this process, which is memory only -- no file is written.
 psl_status_inspect_active <- function() {
   meta <- active_meta()
@@ -248,9 +260,23 @@ psl_status_inspect_legacy <- function() {
       message = psl_status_missing_message()
     ))
   }
+  # A recorded checksum pslr cannot verify names no bytes, so no source claim
+  # can rest on it: `unknown`, keeping the value as recorded, as a selected
+  # snapshot that fails its integrity check keeps its checksum (PSLR-izeypfus).
+  parsed <- psl_parse_checksum(current$meta$checksum)
+  if (is.null(parsed)) {
+    return(psl_status_snapshot_fields(
+      "cache",
+      current$meta$checksum,
+      state = "unknown",
+      message = psl_status_legacy_checksum_message()
+    ))
+  }
+  # The marker may spell the checksum in mixed case; the row carries the
+  # canonical form, so the column and the printed form agree (PSLR-nffupurr).
   psl_status_snapshot_fields(
     "cache",
-    current$meta$checksum,
+    paste0(parsed$algorithm, ":", parsed$hex),
     retrieved_at = psl_parse_list_date(current$meta$retrieved_at)
   )
 }
@@ -369,10 +395,16 @@ psl_status_source_scan <- function(checksum) {
 # Does the v1 marker name exactly these bytes? v1 recorded no request URL, so
 # a marker match attributes the snapshot to the canonical endpoint -- the same
 # attribution migration makes, and safe for the same reason: there is no
-# `checked_at`, so the answer can only ever be `never_checked`.
+# `checked_at`, so the answer can only ever be `never_checked`. Both sides are
+# compared in canonical form, since the marker may spell its checksum in mixed
+# case (PSLR-nffupurr).
 psl_status_legacy_match <- function(checksum) {
   current <- psl_status_legacy_marker()
-  !is.null(current) && identical(current$meta$checksum, checksum)
+  !is.null(current) &&
+    identical(
+      psl_canonical_checksum(current$meta$checksum),
+      psl_canonical_checksum(checksum)
+    )
 }
 
 # Associate cached bytes with a source, in normative order: the selection's
@@ -661,14 +693,16 @@ psl_status_detail <- function(x) {
 }
 
 # Abbreviate a checksum identity for display: the algorithm plus the first 12
-# hex characters, which is plenty to recognise a snapshot by eye.
+# hex characters, which is plenty to recognize a snapshot by eye. A value it
+# cannot read is shown as recorded, except that bytes which are not valid UTF-8
+# are written as `<xx>`; the row itself keeps them (PSLR-vqrwsjar).
 psl_status_short_checksum <- function(checksum) {
   if (is.na(checksum)) {
     return(NA_character_)
   }
   parsed <- psl_parse_checksum(checksum)
   if (is.null(parsed)) {
-    return(checksum)
+    return(psl_escape_invalid_utf8(checksum))
   }
   sprintf("%s:%s...", parsed$algorithm, substr(parsed$hex, 1L, 12L))
 }
@@ -677,7 +711,7 @@ psl_status_date <- function(x) {
   if (is.na(x)) NA_character_ else format(x, "%Y-%m-%d %H:%M UTC", tz = "UTC")
 }
 
-# The labelled field block: every known value, aligned, with unknown values
+# The labeled field block: every known value, aligned, with unknown values
 # omitted rather than printed as NA.
 psl_status_field_lines <- function(x) {
   values <- c(
